@@ -43,6 +43,9 @@ people in and tells nav who is asking.
   password in Authentik and in each of their app accounts that has its own
   (Jellyfin, Navidrome, Audiobookshelf, Immich, Pingvin, Seerr, Jellyseerr,
   Music Assistant); creating accounts can also make it their Authentik password.
+  Every Users grid hides rows and columns (the ✕ on a heading; **Layout**
+  brings them back), reorders them by dragging a heading, and resizes a column
+  by dragging its right edge -- remembered per view, in this browser.
 
 ## Links to a place
 

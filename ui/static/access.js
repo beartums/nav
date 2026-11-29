@@ -58,11 +58,19 @@ function accessPage(h) {
   // An older remembered `pivot: true` was App accounts'.
   var pivots = pref.pivots || { apps: !!pref.pivot };
   var filters = pref.filters || {};
+  // Per view: hidden rows/columns ({id: label}), their order and column widths.
+  var layouts = pref.layouts || {};
+  function layout() {
+    var L = layouts[mode] = layouts[mode] || {};
+    L.hidden = L.hidden || {}; L.order = L.order || {}; L.width = L.width || {};
+    return L;
+  }
+  var layoutOpen = false, drag = null;
   if ('pivot' in want) { pivots[mode] = want.pivot === '1'; }
   var pivot = !!pivots[mode], apps = null;
   function savePref() {
     pivots[mode] = pivot;
-    try { localStorage.setItem(PREF, JSON.stringify({ mode: mode, pivots: pivots, filters: filters })); } catch (e) {}
+    try { localStorage.setItem(PREF, JSON.stringify({ mode: mode, pivots: pivots, filters: filters, layouts: layouts })); } catch (e) {}
   }
   function place() { return { view: mode, pivot: pivot }; }
   urlPageSet(place());
@@ -277,27 +285,159 @@ function accessPage(h) {
     flip.setAttribute('aria-pressed', String(pivot));
     flip.addEventListener('click', function () { pivot = !pivot; savePref(); urlPage(place(), false); render(); });
     bar.appendChild(flip);
+    layoutButton(bar);
     h.body.appendChild(bar);
     return bar;
   }
+  /** "Layout": what is hidden (click to show it again), and a reset. */
+  function layoutButton(bar) {
+    var L = layout(), ids = Object.keys(L.hidden), n = ids.length;
+    var b = document.createElement('button');
+    b.type = 'button'; b.id = 'acc-layout'; b.className = 'acc-pivot';
+    b.textContent = n ? 'Hidden (' + n + ')' : 'Layout';
+    b.title = 'Drag a heading to move it, drag its right edge to resize, \u2715 hides it. Here: show hidden ones, or reset';
+    b.setAttribute('aria-expanded', String(layoutOpen));
+    b.addEventListener('click', function () { layoutOpen = !layoutOpen; render(); });
+    bar.appendChild(b);
+    if (!layoutOpen) { return; }
+    var pop = div('acc-layout-pop');
+    pop.appendChild(div('note', n ? 'Hidden: click one to show it' : 'Nothing hidden. \u2715 on a heading hides it.'));
+    ids.forEach(function (id) {
+      var u = document.createElement('button');
+      u.type = 'button'; u.className = 'ts-t acc-unhide'; u.dataset.lay = id;
+      u.textContent = L.hidden[id]; u.title = 'Show ' + L.hidden[id] + ' again';
+      u.addEventListener('click', function () { delete L.hidden[id]; savePref(); render(); });
+      pop.appendChild(u);
+    });
+    function act(id, text, title, on, fn) {
+      var x = document.createElement('button');
+      x.type = 'button'; x.id = id; x.className = 'linkish'; x.textContent = text; x.title = title; x.disabled = !on;
+      x.addEventListener('click', function () { fn(); savePref(); render(); });
+      pop.appendChild(x);
+    }
+    act('acc-show-all', 'Show all', 'Show every hidden row and column', n, function () { L.hidden = {}; });
+    act('acc-layout-reset', 'Reset order and widths', 'Back to the usual order and widths',
+        Object.keys(L.order).length || Object.keys(L.width).length, function () { L.order = {}; L.width = {}; });
+    bar.appendChild(pop);
+  }
+  h.body.addEventListener('click', function (e) {
+    if (layoutOpen && !e.target.closest('#acc-layout, .acc-layout-pop')) { layoutOpen = false; render(); }
+  });
   /** A people x columns table, either way round, inside a box that scrolls on its own
    *  (the page never gets wider; the headings and the first column stay put).
    *  o: {people, cols, corner, personHead(p, tag), colHead(c, tag), cell(p, c),
    *      extra: {label, cell(p)} -- one more column (or, pivoted, row) per person, cls} */
   function gridTable(o) {
-    var people = o.people.filter(personHits), cols = o.cols.filter(function (c) { return colHits(o.colText(c)); });
+    var L = layout();
+    function pid(p) { return 'p' + p.pk; }
+    function cid(c) { return 'c' + (o.colId ? o.colId(c) : o.colText(c)[0]); }
+    // Remembered order first; anything new keeps its usual place after those.
+    function ordered(list, idf, key) {
+      var pos = {};
+      (L.order[key] || []).forEach(function (id, i) { pos[id] = i; });
+      return list.map(function (x, i) { var id = idf(x); return { x: x, k: id in pos ? pos[id] : 1e6 + i }; })
+        .sort(function (a, b) { return a.k - b.k; }).map(function (e) { return e.x; });
+    }
+    var people = ordered(o.people, pid, 'people').filter(function (p) { return personHits(p) && !(pid(p) in L.hidden); });
+    var cols = ordered(o.cols, cid, 'cols').filter(function (c) { return colHits(o.colText(c)) && !(cid(c) in L.hidden); });
+    function move(key, from, to, after) {
+      var ids = key === 'people' ? ordered(o.people, pid, key).map(pid) : ordered(o.cols, cid, key).map(cid);
+      ids.splice(ids.indexOf(from), 1);
+      ids.splice(ids.indexOf(to) + (after ? 1 : 0), 0, from);
+      L.order[key] = ids;
+      savePref(); render();
+    }
+    // A heading: x hides it, dragging moves it among its own kind; across the top,
+    // its right edge resizes the column.
+    function deco(el, id, label, key, across) {
+      el.dataset.lay = id;
+      el.draggable = true;
+      el.classList.add('acc-movable');
+      var x = document.createElement('button');
+      x.type = 'button'; x.className = 'acc-hide'; x.textContent = '\u2715';
+      x.title = 'Hide ' + label + ' (Layout shows it again)';
+      x.setAttribute('aria-label', x.title);
+      x.addEventListener('click', function (e) { e.stopPropagation(); L.hidden[id] = label; savePref(); render(); });
+      el.appendChild(x);
+      if (across) { sizer(el, id); }
+      function side(e) {
+        var r = el.getBoundingClientRect();
+        return across ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      }
+      function unmark() { el.classList.remove('acc-drop-before', 'acc-drop-after'); }
+      el.addEventListener('dragstart', function (e) {
+        drag = { id: id, key: key };
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', label); }
+        el.classList.add('acc-dragging');
+      });
+      el.addEventListener('dragend', function () { drag = null; el.classList.remove('acc-dragging'); });
+      el.addEventListener('dragover', function (e) {
+        if (!drag || drag.key !== key || drag.id === id) { return; }
+        e.preventDefault();
+        unmark();
+        el.classList.add(side(e) ? 'acc-drop-after' : 'acc-drop-before');
+      });
+      el.addEventListener('dragleave', unmark);
+      el.addEventListener('drop', function (e) {
+        unmark();
+        if (!drag || drag.key !== key || drag.id === id) { return; }
+        e.preventDefault();
+        var from = drag.id;
+        drag = null;
+        move(key, from, id, side(e));
+      });
+      if (!across) { el.classList.add('acc-row-head'); }
+      return el;
+    }
+    var sized = [];
+    function sizer(th, id) {
+      var g = document.createElement('span');
+      g.className = 'acc-resize';
+      g.title = 'Drag to resize; double-click for the usual width';
+      th.appendChild(g);
+      if (L.width[id]) { sized.push(th); }
+      g.addEventListener('pointerdown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        var x0 = e.clientX, w0 = th.getBoundingClientRect().width, wasDrag = th.draggable;
+        th.draggable = false;
+        if (g.setPointerCapture) { try { g.setPointerCapture(e.pointerId); } catch (err) { /* none */ } }
+        function mv(ev) { L.width[id] = Math.max(32, Math.round(w0 + ev.clientX - x0)); widen(th, L.width[id]); }
+        function up() {
+          g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+          th.draggable = wasDrag;
+          savePref();
+        }
+        g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+      });
+      g.addEventListener('dblclick', function (e) { e.stopPropagation(); delete L.width[id]; savePref(); render(); });
+      g.addEventListener('dragstart', function (e) { e.preventDefault(); e.stopPropagation(); });
+    }
+    // A width applies to every cell of that column (a table column is as wide as its widest cell).
+    function widen(th, w) {
+      var j = th.cellIndex, t = th.closest('table');
+      if (!t) { return; }
+      [].forEach.call(t.rows, function (tr) {
+        var c = tr.cells[j];
+        if (!c) { return; }
+        c.classList.add('acc-sized');
+        c.style.width = c.style.minWidth = c.style.maxWidth = w + 'px';
+      });
+    }
+    var pHead = function (p, tag) { return deco(o.personHead(p, tag), pid(p), p.name, 'people', tag === 'th'); };
+    var cHead = function (c, tag) { return deco(o.colHead(c, tag), cid(c), o.colText(c)[0], 'cols', tag === 'th'); };
     var wrap = div('acc-scroll');
     var t = document.createElement('table');
     t.className = 'acc-table ' + (o.cls || '') + (pivot ? ' acc-pivoted' : '');
     var hr = document.createElement('tr');
     var th0 = document.createElement('th'); th0.className = 'acc-corner';
     th0.textContent = pivot ? o.corner : 'Person'; hr.appendChild(th0);
+    sizer(th0, pivot ? 'corner-pivot' : 'corner');
     var tb = document.createElement('tbody');
     if (pivot) {
-      people.forEach(function (p) { hr.appendChild(o.personHead(p, 'th')); });
+      people.forEach(function (p) { hr.appendChild(pHead(p, 'th')); });
       cols.forEach(function (c) {
         var tr = document.createElement('tr');
-        tr.appendChild(o.colHead(c, 'td'));
+        tr.appendChild(cHead(c, 'td'));
         people.forEach(function (p) { tr.appendChild(o.cell(p, c)); });
         tb.appendChild(tr);
       });
@@ -308,11 +448,11 @@ function accessPage(h) {
         tb.appendChild(er);
       }
     } else {
-      cols.forEach(function (c) { hr.appendChild(o.colHead(c, 'th')); });
+      cols.forEach(function (c) { hr.appendChild(cHead(c, 'th')); });
       if (o.extra) { var x = document.createElement('th'); x.textContent = o.extra.label; hr.appendChild(x); }
       people.forEach(function (p) {
         var tr = document.createElement('tr');
-        tr.appendChild(o.personHead(p, 'td'));
+        tr.appendChild(pHead(p, 'td'));
         cols.forEach(function (c) { tr.appendChild(o.cell(p, c)); });
         if (o.extra) { tr.appendChild(o.extra.cell(p)); }
         tb.appendChild(tr);
@@ -321,6 +461,7 @@ function accessPage(h) {
     t.appendChild(document.createElement('thead')).appendChild(hr);
     t.appendChild(tb);
     wrap.appendChild(t);
+    sized.forEach(function (th) { widen(th, L.width[th.dataset.lay || (pivot ? 'corner-pivot' : 'corner')]); });
     if (!people.length || !cols.length) {
       wrap.appendChild(div('note acc-none', 'Nothing matches the filter' + (!people.length ? ' (no people)' : ' (no ' + o.corner.toLowerCase() + 's)') + '.'));
     }
@@ -352,7 +493,7 @@ function accessPage(h) {
 
     function appsTable() {
       return gridTable({ people: apps.people, cols: apps.apps, corner: 'App', cls: 'acc-apps-table',
-                         colText: function (a) { return [a.label, a.key]; },
+                         colText: function (a) { return [a.label, a.key]; }, colId: function (a) { return a.key; },
                          personHead: personHead, colHead: appHead, cell: appCell });
     }
     h.body.appendChild(slot);
@@ -545,7 +686,7 @@ function accessPage(h) {
     var slot = div('acc-slot');
     function adminsTable() {
       return gridTable({ people: apps.people, cols: list, corner: 'App', cls: 'acc-apps-table acc-admins-table',
-                         colText: function (a) { return [a.label, a.key, a.admin.group]; },
+                         colText: function (a) { return [a.label, a.key, a.admin.group]; }, colId: function (a) { return a.key; },
                          personHead: nameHead, colHead: adminHead, cell: adminCell });
     }
     gridBar('apps', function () { placeTable(slot, adminsTable()); });
@@ -835,7 +976,7 @@ function accessPage(h) {
     var slot = div('acc-slot');
     function groupsTable() {
       return gridTable({ people: view.users, cols: view.groups, corner: 'Group',
-                         colText: function (g) { return [g.name]; },
+                         colText: function (g) { return [g.name]; }, colId: function (g) { return g.name; },
                          personHead: userHead, colHead: groupHead, cell: cell,
                          extra: { label: 'Apps', cell: appsCell } });
     }
