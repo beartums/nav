@@ -1,4 +1,4 @@
-// admin-pages.js -- administrative mode's tabs: Templates, Access, Site settings, Connections.
+// admin-pages.js -- administrative mode's tabs: Templates, Users, Site settings, Connections, Jobs.
 //
 // One of nav's page scripts (classic, shared globals; see widgets.js). Loads
 // after editor.js (sitePage), connections.js and access.js, before main.js.
@@ -26,11 +26,16 @@ window.addEventListener('beforeunload', function (e) {
   if (ADMIN_DIRTY && ADMIN_MODE) { e.preventDefault(); e.returnValue = ''; }
 });
 var ADMIN_PAGES = {
-  access: { title: 'Access', draw: function (h) { accessPage(h); } },
+  // Users: the page was called Access until v1.30; its key (and ?admin=access) stays.
+  access: { title: 'Users', draw: function (h) { accessPage(h); } },
   site: { title: 'Site settings', draw: function (h) { sitePage(h); } },
-  integrations: { title: 'Integrations', draw: function (h) { connectionsPage(h, 'integrations'); } },
-  users: { title: 'User management', draw: function (h) { connectionsPage(h, 'users'); } }
+  // Integrations and User management, as tabs inside one page (connections.js).
+  connections: { title: 'Connections', draw: function (h) { connectionsTabs(h); } },
+  jobs: { title: 'Jobs', draw: function (h) { jobsPage(h); } }
 };
+// Before v1.30 the two connection pages were tabs of their own: their old
+// addresses (?admin=integrations, ?admin=users) open them inside Connections.
+var ADMIN_OLD_TABS = { integrations: 'integrations', users: 'users' };
 
 function adminHost(want) {
   var save = document.getElementById('adminpage-save');
@@ -53,6 +58,10 @@ function adminHost(want) {
 }
 
 function showAdminTab(tab, want) {
+  if (ADMIN_OLD_TABS[tab]) {
+    want = Object.assign({}, want, { sub: ADMIN_OLD_TABS[tab] });
+    tab = 'connections';
+  }
   ADMIN_TAB = ADMIN_PAGES[tab] || tab === 'templates' ? tab : 'templates';
   URL_PAGE = {};
   ADMIN_HOST = null;

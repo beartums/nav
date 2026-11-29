@@ -29,6 +29,12 @@ import { JSDOM } from 'jsdom';
 
 const PAGE = new URL('../ui/index.html', import.meta.url);
 
+// Integrations and User management are tabs inside the Connections tab (v1.30).
+function openConn(doc, sub) {
+  doc.getElementById('admin-tab-connections').click();
+  doc.getElementById('admin-sub-' + sub).click();
+}
+
 // The page loads its CSS and scripts from /static/ (split out 2026-10-10).
 // jsdom would fetch those from nav.example.com, so inline them from the
 // source tree instead -- same bytes, same order, no network. A tag naming a
@@ -2670,7 +2676,11 @@ test('the calendar steps a week or a month, only as far as its range', async () 
   const t = new window.Date(), nm = new window.Date(t.getFullYear(), t.getMonth() + 1, 1);
   assert.equal(el.querySelector('.cal-month-name').textContent,
     nm.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
-  assert.equal(el.querySelector('.cal-today'), null, 'today is not in next month');
+  // Today can still be on the grid: next month's first row starts on the Sunday on
+  // or before the 1st, which is today when today is that Sunday (2026-11-29). It is
+  // never one of next month's own days.
+  const todayCell = el.querySelector('.cal-today');
+  assert.ok(!todayCell || todayCell.classList.contains('cal-out'), 'today is not one of next month\'s days');
 
   // An agenda (chosen, never forced by size) marks itself.
   const narrow = doc.createElement('div');
@@ -2690,7 +2700,7 @@ test('connections: keys are write-only, and Save sends only what changed', async
     u.startsWith('api/admin/connections') && !u.endsWith('/test') ? CONNS :
     u.endsWith('/test') ? { ok: false, detail: 'HTTP 401: the key was refused' } : null);
   await enterAdmin(window, doc);
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => doc.querySelectorAll('fieldset.conn').length === 2, 'connections');
   const [son, mea] = doc.querySelectorAll('fieldset.conn');
   assert.equal(son.querySelector('.conn-state').textContent, '\u2713 Key stored …abcd');
@@ -2720,7 +2730,7 @@ test('connections: a custom one is added for remote widgets, and can be deleted'
   const { window, doc, seen } = await boot(APPS, null, (u) =>
     u.startsWith('api/admin/connections') ? CONNS : null, (w) => { w.confirm = () => true; });
   await enterAdmin(window, doc);
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => doc.querySelector('fieldset.conn legend'), 'connections');
   assert.equal(doc.querySelector('fieldset.conn legend').textContent, 'Printer (printer)');
   doc.querySelector('.conn-item[data-slug="_new"]').click();
@@ -4362,11 +4372,13 @@ test('admin mode: tabs across the top; only Templates keeps the sidebar and tile
   assert.equal(sel(), 'templates', 'admin mode opens on Templates');
   assert.equal(doc.body.classList.contains('admin-page'), false);
   assert.equal(doc.getElementById('adminpage').hidden, true);
-  click(doc.getElementById('admin-tab-integrations'));
-  assert.equal(sel(), 'integrations');
+  openConn(doc, 'integrations');
+  assert.equal(sel(), 'connections');
+  assert.equal(doc.getElementById('admin-sub-integrations').getAttribute('aria-pressed'), 'true');
   assert.ok(doc.body.classList.contains('admin-page'), 'a page tab hides the tiles and sidebar (CSS on body.admin-page)');
   assert.equal(doc.getElementById('adminpage').hidden, false);
-  assert.equal(doc.getElementById('adminpage-title').textContent, 'Integrations');
+  assert.equal(doc.getElementById('adminpage-title').textContent, 'Connections');
+  assert.equal(doc.getElementById('admin-tab-access').textContent, 'Users', 'Access is called Users');
   click(doc.getElementById('admin-tab-templates'));
   assert.equal(doc.body.classList.contains('admin-page'), false);
   click(doc.getElementById('admin-tab-site'));
@@ -4440,7 +4452,8 @@ test('a link to an admin page opens it: tab, connection, and the sidebar shows e
   const { window, doc } = await boot(APPS, null, urlBodies, null, 'https://nav.example.com/?admin=users&conn=mealie');
   await settle(window, () => doc.querySelector('.conn-item[aria-current="true"]'), 'connection chosen');
   assert.ok(doc.body.classList.contains('admin-mode'), 'admin mode from the link');
-  assert.equal(doc.getElementById('adminpage-title').textContent, 'User management');
+  assert.equal(doc.getElementById('adminpage-title').textContent, 'Connections', 'an old ?admin=users link opens Connections');
+  assert.equal(doc.getElementById('admin-sub-users').getAttribute('aria-pressed'), 'true', '…on User management');
   assert.deepEqual([...doc.querySelectorAll('.conn-item')].map((b) => b.dataset.slug), ['mealie', 'immich'], 'only this page\'s');
   assert.equal(doc.querySelector('.conn-item[aria-current="true"]').dataset.slug, 'mealie');
   const cards = [...doc.querySelectorAll('fieldset.conn')];
@@ -4454,7 +4467,8 @@ test('a link to an admin page opens it: tab, connection, and the sidebar shows e
   const immich = doc.querySelector('.conn-item[data-slug="immich"]');
   assert.ok(immich.querySelector('.conn-ind').classList.contains('conn-key-unreadable'));
   assert.equal(qOf(window).get('conn'), 'mealie', 'the URL keeps saying so');
-  assert.equal(qOf(window).get('admin'), 'users');
+  assert.equal(qOf(window).get('admin'), 'connections', 'the URL says where it is now');
+  assert.equal(qOf(window).get('sub'), 'users');
 });
 
 test('a link to App accounts, pivoted, wins over what the browser remembers', async () => {
@@ -4473,7 +4487,7 @@ test('Back and Forward move between admin pages and connections; a URL for an ad
   const { window, doc } = await boot(APPS, null, urlBodies);
   await enterAdmin(window, doc);
   assert.equal(qOf(window).get('admin'), 'templates');
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => doc.querySelector('.conn-item[aria-current="true"]'), 'integrations');
   assert.equal(qOf(window).get('conn'), 'sonarr', 'the first connection, shown');
   doc.querySelector('.conn-item[data-slug="mealie"]').click();
@@ -4485,7 +4499,7 @@ test('Back and Forward move between admin pages and connections; a URL for an ad
   await settle(window, () => doc.getElementById('adminpage').hidden, 'back to Templates');
   assert.equal(qOf(window).get('admin'), 'templates');
   window.history.forward();
-  await settle(window, () => doc.getElementById('adminpage-title').textContent === 'Integrations' &&
+  await settle(window, () => doc.getElementById('adminpage-title').textContent === 'Connections' &&
     !doc.getElementById('adminpage').hidden, 'forward to Integrations');
 
   const other = await boot({ ...APPS, admin: false }, null, urlBodies, null, 'https://nav.example.com/?admin=users&conn=mealie');
@@ -4497,7 +4511,7 @@ test('Back from a page with unsaved changes asks; staying keeps the page and its
   let asked = 0;
   const { window, doc } = await boot(APPS, null, urlBodies, (w) => { w.confirm = () => { asked++; return false; }; });
   await enterAdmin(window, doc);
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => doc.querySelector('.conn-item[aria-current="true"]'), 'integrations');
   const card = doc.querySelector('fieldset.conn[data-slug="sonarr"]');
   const typeIn = (el, v) => { el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
@@ -4513,8 +4527,8 @@ test('Back from a page with unsaved changes asks; staying keeps the page and its
   assert.equal(asked, 0);
   window.history.back();   // to Templates: leaving the page
   await settle(window, () => asked === 1, 'asked');
-  await settle(window, () => qOf(window).get('admin') === 'integrations', 'URL put back');
-  assert.equal(doc.getElementById('adminpage-title').textContent, 'Integrations', 'stayed');
+  await settle(window, () => qOf(window).get('admin') === 'connections', 'URL put back');
+  assert.equal(doc.getElementById('adminpage-title').textContent, 'Connections', 'stayed');
   assert.equal(card.querySelectorAll('input')[0].value, 'http://elsewhere');
 });
 
@@ -4844,7 +4858,7 @@ test('connections: Save waits for a change, Test checks what is typed and saves 
       : /^api\/admin\/connections\//.test(u) ? { ok: true } : null,
     (w) => { w.confirm = () => { asked++; return false; }; });
   await enterAdmin(window, doc);
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => doc.querySelectorAll('fieldset.conn').length === 2, 'connections');
   const save = doc.getElementById('adminpage-save');
   assert.equal(save.disabled, true, 'nothing to save yet');
@@ -4857,7 +4871,10 @@ test('connections: Save waits for a change, Test checks what is typed and saves 
   assert.equal(save.disabled, false, 'an edit enables Save');
   doc.getElementById('admin-tab-site').click();
   assert.equal(asked, 1, 'leaving with an unsaved change asks');
-  assert.equal(doc.getElementById('adminpage-title').textContent, 'Integrations', 'and stays when told to');
+  assert.equal(doc.getElementById('adminpage-title').textContent, 'Connections', 'and stays when told to');
+  doc.getElementById('admin-sub-users').click();
+  assert.equal(asked, 2, 'switching to the other connections page asks too');
+  assert.equal(doc.getElementById('admin-sub-integrations').getAttribute('aria-pressed'), 'true', 'and stays');
 
   typeIn(jf.querySelectorAll('input')[0], 'http://mediabox:8096');
   typeIn(jf.querySelector('input[type=password]'), 'KEY123');
@@ -4880,7 +4897,7 @@ test('connections: an app with no API keys asks for a login and a password, sent
     u === 'api/admin/connections' ? CONNS : /\/test$/.test(u) ? { ok: true, detail: '2 account(s) listed' }
       : /^api\/admin\/connections\//.test(u) ? { ok: true } : null);
   await enterAdmin(window, doc);
-  doc.getElementById('admin-tab-users').click();
+  openConn(doc, 'users');
   await settle(window, () => doc.querySelector('fieldset.conn'), 'connection');
   const box = doc.querySelector('fieldset.conn');
   assert.match(box.textContent, /Admin username/);
@@ -4909,11 +4926,11 @@ test('Integrations and User management split the connections; a shared one is on
   const { window, doc } = await boot(APPS, null, (u) => u === 'api/admin/connections' ? CONNS : null);
   await enterAdmin(window, doc);
   const shown = () => [...doc.querySelectorAll('fieldset.conn')].map((f) => f.dataset.slug);
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => shown().length === 2, 'integrations');
   assert.deepEqual(shown(), ['sonarr', 'mealie']);
   assert.ok(doc.querySelector('.conn-add'), 'custom connections are added on Integrations');
-  doc.getElementById('admin-tab-users').click();
+  openConn(doc, 'users');
   await settle(window, () => shown().join() === 'mealie,immich', 'user management');
   assert.equal(doc.querySelector('.conn-add'), null);
   assert.match(doc.querySelector('fieldset.conn[data-slug="mealie"] legend').textContent, /also used by widgets/);
@@ -4929,7 +4946,7 @@ test('connections: a set key is a green badge; recent tries show as a green bord
       uses: ['widgets'], health: { tries: 0, errors: 0, last_error: null, last_ok: null } }] };
   const { window, doc } = await boot(APPS, null, (u) => u === 'api/admin/connections' ? CONNS : null);
   await enterAdmin(window, doc);
-  doc.getElementById('admin-tab-integrations').click();
+  openConn(doc, 'integrations');
   await settle(window, () => doc.querySelectorAll('fieldset.conn').length === 3, 'connections');
   const [son, rad, lid] = doc.querySelectorAll('fieldset.conn');
   assert.ok(son.querySelector('.conn-state').classList.contains('conn-key-stored'), 'green key badge');
@@ -5034,4 +5051,98 @@ test('music: Access -> Music blocks a library for someone, and Fix re-applies', 
   await settle(window, () => doc.querySelector('.mus-fix[data-pk="5"]'), 'redrawn');
   click(doc.querySelector('.mus-fix[data-pk="5"]'));
   await settle(window, () => seen.some((r) => r.method === 'POST' && r.url === 'api/admin/music/5/apply'), 'POST apply');
+});
+
+// --- Jobs (jobs.js) -----------------------------------------------------------
+const JOBS = {
+  can_pr: true,
+  groups: [{ name: 'Backups', description: 'Copies of what matters' }, { name: 'Books' }],
+  jobs: [
+    { id: 'immich-db', name: 'Immich database', group: 'Backups', description: 'Nightly dump', kind: 'cronjob',
+      namespace: 'immich', cronjob: 'immich-db-backup', manifest: 'x.yaml', run: true, can_run: true, can_edit: true,
+      typical_seconds: 100,
+      live: { found: true, schedule: '15 2 * * *', tz: null, suspended: false, running: 1,
+              last: { name: 'immich-db-backup-1', state: 'running', started: new Date(Date.now() - 50000).toISOString() } } },
+    { id: 'epub', name: 'EPUB repair', group: 'Books', kind: 'cronjob', namespace: 'tools', cronjob: 'epub3-rebuild',
+      run: true, can_run: true, can_edit: false,
+      live: { found: true, schedule: '0 5 * * *', tz: 'America/New_York', suspended: false, running: 0,
+              last: { state: 'failed', started: '2026-11-29T10:00:00Z', finished: '2026-11-29T10:02:00Z', manual: false } } },
+    { id: 'nas-pull', name: 'Backup NAS pull', group: 'Backups', kind: 'host', where: 'backup Pi',
+      schedule: 'daily 03:30', command: 'systemctl start griflab-backup', live: {}, can_run: false }
+  ]
+};
+const RUNS = { runs: [{ uid: 'u1', job_id: 'epub', namespace: 'tools', name: 'epub3-rebuild-1', state: 'failed',
+  started_at: '2026-11-29T10:00:00Z', finished_at: '2026-11-29T10:02:00Z', manual: true, started_by: 'evan@example.com' }] };
+// The running job started 50 s before each read (a fixed time drifts while the suite runs).
+const freshJobs = () => ({ ...JOBS, jobs: JOBS.jobs.map((j) => j.id !== 'immich-db' ? j
+  : { ...j, live: { ...j.live, last: { ...j.live.last, started: new Date(Date.now() - 50000).toISOString() } } }) });
+const jobBodies = (u) => u === 'api/admin/jobs' ? freshJobs()
+  : u.startsWith('api/admin/jobs/runs/u1') ? { ...RUNS.runs[0], log: 'line one\nTraceback: boom', log_source: 'kept' }
+  : u.startsWith('api/admin/jobs/runs') ? RUNS
+  : u === 'api/admin/jobs/schedule' ? { pr: 'https://github.example/pr/9' }
+  : u.startsWith('api/admin/jobs/') ? { started: 'immich-db-backup-nav-1' }
+  : null;
+
+test('jobs: grouped by function, state as indicators, a running job shows a bar against its usual time', async () => {
+  const { window, doc } = await boot(APPS, null, jobBodies);
+  await enterAdmin(window, doc);
+  click(doc.getElementById('admin-tab-jobs'));
+  await settle(window, () => doc.querySelector('.job-row'), 'jobs drawn');
+  assert.equal(doc.getElementById('adminpage-title').textContent, 'Jobs');
+  assert.deepEqual([...doc.querySelectorAll('.job-group h3')].map((h) => h.textContent), ['Backups', 'Books']);
+  const row = (id) => doc.querySelector(`.job-row[data-job="${id}"]`);
+  assert.ok(row('immich-db').querySelector('.job-ind').classList.contains('job-running'));
+  const fill = row('immich-db').querySelector('.job-bar-fill');
+  assert.match(fill.style.width, /^(49|50|51)%$/, 'about half its usual 100 s');
+  assert.match(row('immich-db').querySelector('.job-bar').title, /estimate/);
+  assert.ok(row('epub').querySelector('.job-ind').classList.contains('job-failed'));
+  assert.equal(row('epub').querySelector('.job-ind').title, 'Last run failed');
+  assert.match(row('epub').textContent, /daily at 05:00 New York/);
+  assert.ok(!row('epub').querySelector('.job-cron'), 'no manifest: schedule not editable here');
+  assert.ok(row('nas-pull').querySelector('.job-cmd code'), 'a host job shows its command');
+  assert.ok(!row('nas-pull').querySelector('.job-run'), 'and no Run now');
+  assert.equal(row('immich-db').querySelector('.job-run').disabled, true, 'running: no second run');
+});
+
+test('jobs: schedule and pause edits are staged and go out as one PR; Run now starts a run', async () => {
+  const { window, doc, seen } = await boot(APPS, null, jobBodies, (w) => { w.confirm = () => true; });
+  await enterAdmin(window, doc);
+  click(doc.getElementById('admin-tab-jobs'));
+  await settle(window, () => doc.querySelector('.job-cron'), 'editable job');
+  const row = doc.querySelector('.job-row[data-job="immich-db"]');
+  const cron = row.querySelector('.job-cron');
+  cron.value = '30 3 * * *';
+  cron.dispatchEvent(new window.Event('input', { bubbles: true }));
+  click(row.querySelector('.job-pause'));
+  const save = doc.getElementById('adminpage-save');
+  assert.equal(save.textContent, 'Open PR (1)', 'one job, two changes, one PR');
+  assert.ok(row.classList.contains('job-changed'));
+  click(save);
+  await settle(window, () => seen.some((r) => r.url === 'api/admin/jobs/schedule'), 'PR requested');
+  const body = JSON.parse(seen.find((r) => r.url === 'api/admin/jobs/schedule').body);
+  assert.deepEqual(body, { changes: [{ id: 'immich-db', schedule: '30 3 * * *', suspend: true }] });
+  await settle(window, () => doc.querySelector('#adminpage-note a'), 'PR link');
+  assert.equal(doc.querySelector('#adminpage-note a').href, 'https://github.example/pr/9');
+
+  click(doc.querySelector('.job-row[data-job="epub"] .job-run'));
+  await settle(window, () => seen.some((r) => r.url === 'api/admin/jobs/epub/run' && r.method === 'POST'), 'run started');
+});
+
+test('jobs: History lists runs; Details shows the result and the log', async () => {
+  const { window, doc } = await boot(APPS, null, jobBodies);
+  await enterAdmin(window, doc);
+  click(doc.getElementById('admin-tab-jobs'));
+  await settle(window, () => doc.querySelector('.job-row'), 'jobs drawn');
+  click(doc.querySelector('.job-switch [data-view="history"]'));
+  await settle(window, () => doc.querySelector('.job-run-row'), 'history');
+  const r = doc.querySelector('.job-run-row');
+  assert.match(r.textContent, /EPUB repair/);
+  assert.match(r.textContent, /2 min/);
+  assert.match(r.textContent, /by hand \(evan@example.com\)/);
+  assert.equal(new URLSearchParams(window.location.search).get('view'), 'history');
+  click([...r.querySelectorAll('button')].find((b) => b.textContent === 'Details'));
+  await settle(window, () => /boom/.test((doc.querySelector('.job-log') || {}).textContent || ''), 'log shown');
+  assert.match(doc.querySelector('.job-facts').textContent, /Run failed/);
+  assert.match(doc.querySelector('.job-facts').textContent, /kept when the run finished/);
+  assert.ok(doc.querySelector('.job-dlg').classList.contains('dlg'), 'a movable dialog');
 });

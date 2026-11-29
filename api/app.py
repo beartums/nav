@@ -56,6 +56,7 @@ import health
 import images
 import people
 import layouts
+import jobs
 import music
 from layouts import OVERRIDABLE, merge
 import widgets
@@ -122,8 +123,10 @@ async def lifespan(_: FastAPI):
         await conn.execute(ddl)
     await load_connections()
     checks = asyncio.create_task(health.loop())
+    recorder = asyncio.create_task(jobs.loop(pool))
     yield
     checks.cancel()
+    recorder.cancel()
     await pool.close()
 
 
@@ -1954,6 +1957,101 @@ def known_app(slug: str) -> str:
     if not creds.exists(slug):
         raise HTTPException(404, f"no connection {slug!r}")
     return slug
+
+
+# --- Jobs (jobs.py): the household's scheduled work, by function ------------
+def _jobs_catalog() -> dict[str, Any]:
+    try:
+        cat = jobs.load()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, f"the jobs catalog cannot be read: {exc}")
+    if cat is None:
+        raise HTTPException(404, "Jobs are off on this server (NAV_JOBS_CATALOG unset)")
+    return cat
+
+
+@app.get("/api/admin/jobs")
+async def list_jobs(_: str = Depends(require_admin)) -> dict[str, Any]:
+    out = await jobs.status(_jobs_catalog())
+    try:
+        typ = await jobs.typical(pool, [j["id"] for j in out["jobs"] if j["kind"] == "cronjob"])
+    except psycopg.Error:
+        typ = {}
+    for j in out["jobs"]:
+        j["typical_seconds"] = typ.get(j["id"])
+    return out
+
+
+def _run_out(r: dict[str, Any]) -> dict[str, Any]:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in r.items() if k != "log_tail"}
+
+
+@app.get("/api/admin/jobs/runs")
+async def job_runs(job: str | None = None, limit: int = Query(200, ge=1, le=1000),
+                   _: str = Depends(require_admin)) -> dict[str, Any]:
+    """Recorded runs, newest first (one job's with ?job=)."""
+    _jobs_catalog()
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT uid, job_id, namespace, name, started_at, finished_at, state, manual, started_by,
+                      log_tail IS NOT NULL AND log_tail <> '' AS has_log
+               FROM job_runs WHERE (%(job)s::text IS NULL OR job_id = %(job)s)
+               ORDER BY started_at DESC NULLS LAST LIMIT %(limit)s""", {"job": job, "limit": limit})
+        rows = await cur.fetchall()
+    return {"runs": [_run_out(r) for r in rows]}
+
+
+@app.get("/api/admin/jobs/runs/{uid}")
+async def job_run(uid: str, _: str = Depends(require_admin)) -> dict[str, Any]:
+    """One run with its log: live from the cluster while its pod exists, else
+    the tail kept when it finished."""
+    _jobs_catalog()
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT * FROM job_runs WHERE uid = %s", (uid,))
+        row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "no such run")
+    out = _run_out(row)
+    live = None
+    if jobs.in_cluster():
+        try:
+            live = await jobs.logs(row["namespace"], row["name"])
+        except Exception:
+            live = None
+    out["log"] = live if live is not None else row["log_tail"]
+    out["log_source"] = "live" if live is not None else ("kept" if row["log_tail"] else "none")
+    return out
+
+
+@app.post("/api/admin/jobs/{job_id}/run")
+async def run_job(job_id: str, who: str = Depends(require_admin)) -> dict[str, Any]:
+    cat = _jobs_catalog()
+    try:
+        return await jobs.run(cat, job_id, who)
+    except KeyError:
+        raise HTTPException(404, f"no job {job_id}")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except (RuntimeError, httpx.HTTPError) as exc:
+        raise HTTPException(502, str(exc) or type(exc).__name__)
+
+
+@app.post("/api/admin/jobs/schedule")
+async def propose_job_schedules(body: dict[str, Any], who: str = Depends(require_admin)) -> dict[str, Any]:
+    """Staged schedule / pause changes -> one PR on the GitOps repo (ArgoCD
+    would undo an edit made in the cluster)."""
+    cat = _jobs_catalog()
+    if not access.enabled():
+        raise HTTPException(409, "schedule changes need NAV_GITOPS_REPO / NAV_GITOPS_TOKEN")
+    changes = body.get("changes")
+    if not isinstance(changes, list) or not changes:
+        raise HTTPException(400, "changes: a non-empty list")
+    try:
+        return {"pr": await jobs.propose(cat, changes, who)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"GitHub: {type(exc).__name__}")
 
 
 @app.get("/api/admin/connections")

@@ -8,7 +8,9 @@
 //   /?dashboard=5                         a dashboard (what tiles and text links use)
 //   /?admin=templates&template=3          admin mode, a template
 //   /?admin=access&view=apps&pivot=1      the Access page, App accounts, pivoted
-//   /?admin=users&conn=plex               User management, the Plex connection
+//   /?admin=access&view=groups            the Users page (called Access before v1.30)
+//   /?admin=connections&sub=users&conn=plex  Connections, User management, the Plex connection
+//   (?admin=integrations / ?admin=users, the pre-v1.30 tabs, still open the same place)
 // The URL wins over this browser's remembered choices (nav.accessView, ...);
 // those still apply when the URL says nothing. Moving somewhere new pushes a
 // history entry (Back returns); a small toggle (pivot) replaces it.
@@ -23,7 +25,7 @@ var URL_APPLYING = 0;
 // The current admin page's own place, set by the page: {view, pivot} or {conn}.
 var URL_PAGE = {};
 // The admin page's names for its place, so a link carries only those.
-var URL_PAGE_KEYS = ['view', 'pivot', 'conn'];
+var URL_PAGE_KEYS = ['view', 'pivot', 'sub', 'conn'];
 
 function urlFor() {
   var q = new URLSearchParams();
@@ -60,7 +62,7 @@ function urlPage(place, push) {
   syncURL(push);
 }
 
-/** {view, pivot, conn} as the URL gives them. */
+/** {view, pivot, sub, conn} as the URL gives them. */
 function urlPageWant(q) {
   var want = {};
   URL_PAGE_KEYS.forEach(function (k) { if (q.has(k)) { want[k] = q.get(k); } });

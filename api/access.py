@@ -254,9 +254,9 @@ async def read_tf() -> dict[str, str]:
     return dict(out)
 
 
-async def open_pr(files: dict[str, str], title: str, body: str, who: str) -> str:
+async def open_pr(files: dict[str, str], title: str, body: str, who: str, prefix: str = "nav-access") -> str:
     """One branch, one commit with every changed file, one PR against BASE. Returns its URL."""
-    branch = f"nav-access-{time.strftime('%Y%m%d-%H%M%S')}"
+    branch = f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}"
     async with _client() as gh:
         ref = await gh.get(f"/repos/{REPO}/git/ref/heads/{BASE}")
         ref.raise_for_status()
