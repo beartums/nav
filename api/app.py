@@ -2741,6 +2741,7 @@ async def get_app_accounts(who: str = Depends(require_access_admin), fresh: bool
                   "signin": appaccounts.signin_of(a.key, os.environ.get("NAV_APP_SIGNIN", "")),
                   "create": appaccounts.creatable(a.key),
                   "admin": _admin_how(a.key),
+                  "password": a.key in appaccounts.PASSWORDS,
                   "error": got[a.key]["error"], "count": len(got[a.key]["accounts"])}
                  for a in appaccounts.ADAPTERS.values()],
         "people": sorted(({"pk": u["pk"], "name": u.get("name") or u.get("username"), "email": u.get("email"),
@@ -2933,13 +2934,15 @@ async def remove_jellyfin_only(account: str, who: str = Depends(require_access_a
 
 @app.post("/api/admin/access/apps/create")
 async def create_app_accounts(body: dict[str, Any], who: str = Depends(require_access_admin)) -> dict[str, Any]:
-    """{pk, apps: {key: mode}, password, admins: [key]}: make this Authentik person an account in each
+    """{pk, apps: {key: mode}, password, admins: [key], authentik}: make this Authentik person an account in each
     app, the way chosen (appaccounts.CREATORS), named by their username, email or name
     as the app needs, with the one password (never stored or logged); for the apps
     in `admins` (where nav sets admin in the app), then make that account admin.
-    Each app answers for itself: {results: {key: {ok, detail}}}."""
+    `authentik`: the same password becomes their Authentik password too.
+    Each app answers for itself: {results: {key: {ok, detail}}} (Authentik as "authentik")."""
     try:
         pk, chosen, password = int(body["pk"]), dict(body.get("apps") or {}), str(body.get("password") or "")
+        also_ak = body.get("authentik") is True
         admins = {str(k) for k in (body.get("admins") or [])}
     except (KeyError, TypeError, ValueError):
         raise HTTPException(422, "pk, apps {app: mode} and (for most) password are required") from None
@@ -2950,7 +2953,7 @@ async def create_app_accounts(body: dict[str, Any], who: str = Depends(require_a
     no_admin = [k for k in admins if k in modes and (_admin_how(k) or {}).get("how") != "app"]
     if no_admin:
         raise HTTPException(422, f"nav can't make an admin in: {', '.join(no_admin)}")
-    if any(m.needs == "password" for m in modes.values()) and len(password) < appaccounts.MIN_PASSWORD:
+    if (also_ak or any(m.needs == "password" for m in modes.values())) and len(password) < appaccounts.MIN_PASSWORD:
         raise HTTPException(422, f"the password needs at least {appaccounts.MIN_PASSWORD} characters")
     person = await _person(pk)
     results: dict[str, dict[str, Any]] = {}
@@ -2981,9 +2984,76 @@ async def create_app_accounts(body: dict[str, Any], who: str = Depends(require_a
                 results[k] = {"ok": False, "detail": f"{type(exc).__name__}: cannot reach {url}"}
             except (ValueError, KeyError, TypeError) as exc:
                 results[k] = {"ok": False, "detail": f"{exc}"[:200]}
+    if also_ak:
+        results["authentik"] = await _ak_password(pk, password)
     _APPS_CACHE["data"] = None                     # the next read shows the new accounts
     print(f"access: {who} made accounts for {person['username']}: "
           + ", ".join(f"{k}/{chosen[k]} {'ok' if v['ok'] else 'failed'}" for k, v in results.items()), flush=True)
+    return {"results": results}
+
+
+async def _ak_password(pk: int, password: str) -> dict[str, Any]:
+    """Set this person's Authentik password: {ok, detail}."""
+    try:
+        async with _ak_client() as client:
+            await people.set_password(client, pk, password)
+        return {"ok": True, "detail": "Authentik password set"}
+    except (ValueError, httpx.HTTPError) as exc:
+        return {"ok": False, "detail": f"Authentik: {str(exc)[:200] or type(exc).__name__}"}
+
+
+@app.post("/api/admin/access/apps/password")
+async def set_passwords(body: dict[str, Any], who: str = Depends(require_access_admin)) -> dict[str, Any]:
+    """{pk, password, authentik, apps: {app: account key}}: one password, set as this
+    person's Authentik password (authentik: true) and in each app's account (the key
+    the App accounts view gave). Each app is read fresh and the account must still be
+    the one matched to this person. Never stored or logged.
+    {results: {app | "authentik": {ok, detail}}}."""
+    try:
+        pk, password = int(body["pk"]), str(body.get("password") or "")
+        chosen = {str(k): str(v).strip().lower() for k, v in dict(body.get("apps") or {}).items()}
+        also_ak = body.get("authentik") is True
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(422, "pk, password, and apps {app: account} and/or authentik are required") from None
+    if not chosen and not also_ak:
+        raise HTTPException(422, "nothing chosen")
+    bad_ = [k for k in chosen if k not in appaccounts.PASSWORDS]
+    if bad_:
+        raise HTTPException(422, f"nav can't set passwords in: {', '.join(bad_)}")
+    if len(password) < appaccounts.MIN_PASSWORD:
+        raise HTTPException(422, f"the password needs at least {appaccounts.MIN_PASSWORD} characters")
+    await _person(pk)
+    results: dict[str, dict[str, Any]] = {}
+    if also_ak:
+        results["authentik"] = await _ak_password(pk, password)
+    ak = await _authentik_access(False)
+    links: dict[str, dict[str, int]] = {}
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        for r in await (await conn.execute("SELECT app, account, person_pk FROM account_links")).fetchall():
+            links.setdefault(r["app"], {})[r["account"]] = r["person_pk"]
+    async with httpx.AsyncClient(timeout=20) as client:
+        for k, want in chosen.items():
+            ad = appaccounts.ADAPTERS[k]
+            url, key, _ = creds.resolve(ad.conn)
+            if not url or not key:
+                results[k] = {"ok": False, "detail": f"no address or key -- set it in User management → {ad.label}"}
+                continue
+            try:
+                accounts = await ad.fetch(client, url, key)
+                cell = appaccounts.match(ak["users"], {k: accounts}, ak["reach"], links=links)["people"].get(pk, {}).get(k)
+                if not cell or cell.get("key") != want or cell.get("status") == "missing":
+                    raise ValueError(f"{ad.label} no longer has that account for this person")
+                acc = next(a for a in accounts if appaccounts.acct_key(a) == want)
+                await appaccounts.PASSWORDS[k](client, url, key, acc, password)
+                results[k] = {"ok": True, "detail": f"password set for {acc.get('login') or acc.get('email') or want}"}
+            except httpx.HTTPStatusError as exc:
+                code = exc.response.status_code
+                results[k] = {"ok": False, "detail": ("the key can't change passwords -- it needs an admin's, with update rights"
+                                                      if code in (401, 403) else f"HTTP {code}: {exc.response.text[:160]}")}
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, StopIteration) as exc:
+                results[k] = {"ok": False, "detail": _http_why(exc, url)}
+    print(f"access: {who} set passwords for person {pk}: "
+          + ", ".join(f"{k} {'ok' if v['ok'] else 'failed'}" for k, v in results.items()), flush=True)
     return {"results": results}
 
 
@@ -3174,14 +3244,12 @@ async def add_person(body: dict[str, Any], who: str = Depends(require_access_adm
         pk = user["pk"]
         print(f"access: {who} created Authentik user {pk} {p['username']}", flush=True)
         # The user exists from here on: a failure below is reported, not raised.
-        signin: dict[str, Any] = {"way": p["signin"]}
+        # The Authentik password: how they sign in without the internet.
+        signin: dict[str, Any] = {"way": "password"}
         try:
-            if p["signin"] == "link":
-                signin["link"] = await people.recovery_link(client, pk)
-            elif p["signin"] == "password":
-                pw = people.password()
-                await people.set_password(client, pk, pw)
-                signin["password"] = pw
+            await people.set_password(client, pk, p["password"])
+            if p["generated"]:
+                signin["password"] = p["password"]
         except (ValueError, httpx.HTTPError) as exc:
             signin["error"] = str(exc)[:300] or type(exc).__name__
     async with pool.connection() as conn:

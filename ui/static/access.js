@@ -223,6 +223,12 @@ function accessPage(h) {
       });
       el.appendChild(mk);
     }
+    var key = document.createElement('button');
+    key.type = 'button'; key.className = 'fg-btn acc-pw'; key.textContent = '\u{1F511}';
+    key.title = 'Set password for ' + p.name + ': Authentik and their app accounts, one password';
+    key.setAttribute('aria-label', key.title);
+    key.addEventListener('click', function () { setPasswordDialog(p, apps.apps); });
+    el.appendChild(key);
     el.appendChild(div('note', p.email || ''));
     return el;
   }
@@ -963,6 +969,14 @@ function addPersonDialog(view, h, done) {
   var fUser = field('Username', 'person-username', 'text', 'Lowercase letters, digits, ., _ or -. Some apps match on it, so pick one to keep.');
   var fName = field('Name', 'person-name', 'text', 'As shown in apps');
   var fEmail = field('Email', 'person-email', 'email', 'Their sign-in address; with Google sign-in it must be their Google address');
+  // Everyone gets an Authentik password: it is how they sign in when the internet
+  // is down. Typed here, or (left empty) nav makes one and shows it once.
+  var fPw = field('Password', 'person-password', 'password',
+                  'Their Authentik password, for signing in without the internet (at least 8 characters). ' +
+                  'Leave it empty and nav makes one and shows it once. nav never stores it.');
+  fPw.input.autocomplete = 'new-password';
+  fPw.input.placeholder = 'empty: nav makes one';
+  pwShow(fPw.input);
 
   // Sign-in way and groups: pressed buttons, the pressed state is the value.
   function choices(label, cls, items, multi, initial) {
@@ -992,10 +1006,6 @@ function addPersonDialog(view, h, done) {
     box.appendChild(row);
     return { value: function () { return multi ? on.slice() : on; } };
   }
-  var signin = choices('Signs in with', 'person-signin', [
-    ['google', 'Google', 'Nothing to send: Google sign-in links them by their email address'],
-    ['link', 'Set-password link', "A one-time link they use to choose their own password (needs Authentik's recovery flow)"],
-    ['password', 'Starting password', 'nav makes one and shows it once; give it to them and they change it']], false, 'google');
   var managed = (view.groups || []).filter(function (g) { return g.managed; });
   var groups = choices('Groups', 'person-groups', managed.map(function (g) {
     return [g.name, g.name, 'Staged: joins ' + g.name + ' in the next pull request (' + g.path + ')'];
@@ -1021,7 +1031,9 @@ function addPersonDialog(view, h, done) {
     if (kind) { f.status.appendChild(personInd(kind, title)); }
   }
   function valid() {
+    var pwLen = fPw.input.value.length;
     return USER.test(fUser.input.value.trim()) && fName.input.value.trim() && MAIL.test(fEmail.input.value.trim()) &&
+           (pwLen === 0 || pwLen >= 8) &&
            checked.taken.length === 0 && checked.for === key();
   }
   function key() { return fUser.input.value.trim() + '\u0000' + fEmail.input.value.trim(); }
@@ -1041,6 +1053,8 @@ function addPersonDialog(view, h, done) {
               !USER.test(u) ? 'Lowercase letters, digits, ., _ or -, 2 to 63 characters' : 'Already in Authentik');
     setStatus(fEmail, e ? (!MAIL.test(e) ? 'bad' : checked.for === key() && checked.taken.indexOf('email') >= 0 ? 'bad' : null) : null,
               !MAIL.test(e) ? 'Not an email address' : 'Already in Authentik');
+    var pl = fPw.input.value.length;
+    setStatus(fPw, pl && pl < 8 ? 'bad' : null, 'At least 8 characters');
     paintEdge();
     create.disabled = !valid();
   }
@@ -1059,7 +1073,7 @@ function addPersonDialog(view, h, done) {
     }
     paint();
   }
-  [fUser, fName, fEmail].forEach(function (f) { f.input.addEventListener('input', changed); });
+  [fUser, fName, fEmail, fPw].forEach(function (f) { f.input.addEventListener('input', changed); });
   fUser.input.focus();
 
   create.addEventListener('click', function () {
@@ -1068,7 +1082,7 @@ function addPersonDialog(view, h, done) {
     err.textContent = 'Creating…';
     connSend('POST', 'api/admin/access/people', {
       username: fUser.input.value.trim(), name: fName.input.value.trim(), email: fEmail.input.value.trim(),
-      signin: signin.value(), groups: groups.value()
+      password: fPw.input.value, groups: groups.value()
     }).then(function (r) { created = r; h.setDirty(false); result(r); })
       .catch(function (x) { err.textContent = x.message; cancel.disabled = false; paint(); });
   });
@@ -1089,15 +1103,14 @@ function addPersonDialog(view, h, done) {
     var si = r.signin || {};
     if (si.error) {
       line('warn', 'The user exists, but setting up sign-in failed: ' + si.error, 'Sign-in: set it up in Authentik');
-    } else if (si.way === 'google') {
-      line('ok', 'Nothing to send: Google sign-in links them by ' + r.email, 'Signs in with Google');
+    } else if (!si.password) {
+      line('ok', 'The password you typed: for signing in without the internet (Google sign-in also works)', 'Authentik password set');
     } else {
-      var l = line('ok', si.way === 'link' ? 'A one-time link: they choose their own password'
-                                           : 'Shown once: give it to them out of band; they change it',
-                   si.way === 'link' ? 'Set-password link:' : 'Starting password:');
+      var l = line('ok', 'Shown once: give it to them out of band; they can change it',
+                   'Authentik password:');
       var code = document.createElement('code');
       code.className = 'person-secret'; code.id = 'person-secret';
-      code.textContent = si.link || si.password;
+      code.textContent = si.password;
       l.appendChild(document.createTextNode(' '));
       l.appendChild(code);
       var copy = document.createElement('button');
@@ -1221,6 +1234,17 @@ function createAccountsDialog(p, todo, done) {
   pwRow.appendChild(pw);
   pwShow(pw);
   box.appendChild(pwRow);
+  var akRow = el('div', 'person-row make-ak');
+  akRow.appendChild(el('span', 'person-lab', 'Authentik'));
+  var ak = el('button', 'ts-t person-choice', 'Same password');
+  ak.type = 'button'; ak.id = 'make-authentik';
+  ak.title = 'Also make this ' + p.name + '\u2019s Authentik password (replaces the one they have): ' +
+             'how they sign in when the internet is down';
+  ak.setAttribute('aria-pressed', 'false');
+  ak.addEventListener('click', function () { ak.setAttribute('aria-pressed', String(!akOn())); paint(); });
+  akRow.appendChild(ak);
+  box.appendChild(akRow);
+  function akOn() { return ak.getAttribute('aria-pressed') === 'true'; }
   var out = el('div', 'make-results');
   box.appendChild(out);
   var foot = el('div', 'smalldlg-foot');
@@ -1239,6 +1263,7 @@ function createAccountsDialog(p, todo, done) {
     return rows.some(function (r) { var m = modeOf(r.a); return m && m.needs === 'password'; });
   }
   function any() { return rows.some(function (r) { return choice[r.a.key]; }); }
+  function needsPwAll() { return needsPw() || akOn(); }
   function paint() {
     rows.forEach(function (r) {
       var ch = choice[r.a.key];
@@ -1247,8 +1272,8 @@ function createAccountsDialog(p, todo, done) {
       // Unpressed: greyed, and says it is ignored.
       r.row.classList.toggle('make-ignored', !ch && !r.row.classList.contains('make-done'));
     });
-    pwRow.hidden = !needsPw();
-    go.disabled = !any() || (needsPw() && pw.value.length < 8);
+    pwRow.hidden = !needsPwAll();
+    go.disabled = !(any() || akOn()) || (needsPwAll() && pw.value.length < 8);
   }
   pw.addEventListener('input', paint);
   paint();
@@ -1258,9 +1283,9 @@ function createAccountsDialog(p, todo, done) {
     line.appendChild(personInd(!ok ? 'bad' : warn ? 'warn' : 'ok', detail));
     line.appendChild(document.createTextNode(' ' + a.label + ': ' + detail));
     out.appendChild(line);
-    if (ok) {
+    var r = rows.filter(function (x) { return x.a.key === a.key; })[0];
+    if (ok && r) {
       choice[a.key] = null;
-      var r = rows.filter(function (x) { return x.a.key === a.key; })[0];
       r.btns.forEach(function (b) { b.disabled = true; });
       if (r.sel) { r.sel.disabled = true; }
       if (r.adm) { r.adm.disabled = true; }
@@ -1289,20 +1314,123 @@ function createAccountsDialog(p, todo, done) {
       });
     });
     chain.then(function () {
-      if (!Object.keys(make).length) { return null; }
-      return connSend('POST', 'api/admin/access/apps/create', { pk: p.pk, apps: make, password: needsPw() ? pw.value : '', admins: admins })
-        .then(function (r) {
-          rows.forEach(function (x) { var res = (r.results || {})[x.a.key]; if (res) { lines.push([x.a, res.ok, res.detail, res.warn]); } });
-        }, function (e) { lines.push([{ label: 'Create' }, false, e.message]); });
+      if (Object.keys(make).length) {
+        return connSend('POST', 'api/admin/access/apps/create',
+                        { pk: p.pk, apps: make, password: needsPwAll() ? pw.value : '', admins: admins, authentik: akOn() })
+          .then(function (r) {
+            rows.forEach(function (x) { var res = (r.results || {})[x.a.key]; if (res) { lines.push([x.a, res.ok, res.detail, res.warn]); } });
+            var a = (r.results || {}).authentik;
+            if (a) { lines.push([{ label: 'Authentik', key: 'authentik' }, a.ok, a.detail]); }
+          }, function (e) { lines.push([{ label: 'Create' }, false, e.message]); });
+      }
+      if (!akOn()) { return null; }
+      return connSend('POST', 'api/admin/access/apps/password', { pk: p.pk, password: pw.value, authentik: true, apps: {} })
+        .then(function (r) { var a = (r.results || {}).authentik || {}; lines.push([{ label: 'Authentik', key: 'authentik' }, a.ok, a.detail]); },
+              function (e) { lines.push([{ label: 'Authentik', key: 'authentik' }, false, e.message]); });
     }).then(function () {
       made = true;
       out.innerHTML = '';
       lines.forEach(function (l) { report(l[0], l[1], l[2], l[3]); });
+      if (lines.some(function (l) { return l[0].key === 'authentik' && l[1]; })) { ak.setAttribute('aria-pressed', 'false'); ak.disabled = true; }
       pw.value = '';
       paint();
     });
   });
   setTimeout(function () { (needsPw() ? pw : go).focus(); }, 0);
+}
+
+
+// --- Set password (App accounts, key beside a person) --------------------------------
+// One password, set where it is pressed: Authentik (how they sign in without the
+// internet) and each app account of theirs that has a password of its own. Apps
+// nav can't set a password in are listed, unpressable, so nothing looks forgotten.
+function setPasswordDialog(p, appList) {
+  var back = document.createElement('div');
+  back.className = 'icondlg-back';
+  back.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:60;' +
+                       'display:flex; align-items:center; justify-content:center;';
+  var box = document.createElement('div');
+  box.className = 'smalldlg person-dlg';
+  box.id = 'pw-dlg';
+  back.appendChild(dlgMovable(box));
+  document.body.appendChild(back);
+  function close() { back.remove(); document.removeEventListener('keydown', onKey); }
+  function onKey(e) { if (e.key === 'Escape') { close(); } }
+  document.addEventListener('keydown', onKey);
+  back.addEventListener('click', function (e) { if (e.target === back) { close(); } });
+  function el(tag, cls, text) { var x = document.createElement(tag); if (cls) { x.className = cls; } if (text) { x.textContent = text; } return x; }
+
+  box.appendChild(el('h3', null, 'Set password \u2014 ' + p.name));
+  box.appendChild(el('div', 'note', 'One password, set in each pressed place (it replaces the one there). nav never stores it.'));
+  var targets = [{ key: 'authentik', label: 'Authentik', can: true, account: null,
+                   title: 'Their Authentik password: how they sign in when the internet is down' }];
+  appList.forEach(function (a) {
+    var c = p.cells && p.cells[a.key];
+    if (a.error || !c || !c.key) { return; }
+    targets.push({ key: a.key, label: a.label, can: !!a.password, account: c.key,
+                   title: a.password ? a.label + ' account ' + (c.login || c.key)
+                                     : 'nav can\u2019t set passwords in ' + a.label + ' (it signs in through Authentik, or has no admin call for it)' });
+  });
+  var on = {};
+  var rows = targets.map(function (t) {
+    var row = el('div', 'person-row pw-target');
+    row.dataset.app = t.key;
+    var b = el('button', 'ts-t person-choice', t.label);
+    b.type = 'button'; b.title = t.title; b.disabled = !t.can;
+    if (t.can) { on[t.key] = true; }
+    b.addEventListener('click', function () { on[t.key] = !on[t.key]; paint(); });
+    row.appendChild(b);
+    if (t.account) { row.appendChild(el('span', 'note', t.account)); }
+    box.appendChild(row);
+    return { t: t, b: b, row: row };
+  });
+  var pwRow = el('label', 'person-row make-pw');
+  pwRow.appendChild(el('span', 'person-lab', 'Password'));
+  var pw = el('input');
+  pw.type = 'password'; pw.id = 'pw-password'; pw.autocomplete = 'new-password';
+  pw.title = 'At least 8 characters (some apps ask for more)';
+  pwRow.appendChild(pw);
+  pwShow(pw);
+  box.appendChild(pwRow);
+  var out = el('div', 'make-results');
+  box.appendChild(out);
+  var foot = el('div', 'smalldlg-foot');
+  var cancel = el('button', null, 'Close');
+  cancel.type = 'button'; cancel.addEventListener('click', close);
+  var go = el('button', 'primary', 'Set');
+  go.type = 'button'; go.id = 'pw-set';
+  foot.appendChild(cancel); foot.appendChild(go);
+  box.appendChild(foot);
+  function count() { return rows.filter(function (r) { return on[r.t.key]; }).length; }
+  function paint() {
+    rows.forEach(function (r) { r.b.setAttribute('aria-pressed', String(!!on[r.t.key])); });
+    go.textContent = 'Set (' + count() + ')';
+    go.disabled = !count() || pw.value.length < 8;
+  }
+  pw.addEventListener('input', paint);
+  paint();
+  go.addEventListener('click', function () {
+    go.disabled = true;
+    out.textContent = 'Working\u2026';
+    var apps = {};
+    rows.forEach(function (r) { if (on[r.t.key] && r.t.key !== 'authentik') { apps[r.t.key] = r.t.account; } });
+    connSend('POST', 'api/admin/access/apps/password', { pk: p.pk, password: pw.value, authentik: !!on.authentik, apps: apps })
+      .then(function (r) {
+        out.innerHTML = '';
+        rows.forEach(function (x) {
+          var res = (r.results || {})[x.t.key];
+          if (!res) { return; }
+          var line = el('div', 'make-result');
+          line.appendChild(personInd(res.ok ? 'ok' : 'bad', res.detail));
+          line.appendChild(document.createTextNode(' ' + x.t.label + ': ' + res.detail));
+          out.appendChild(line);
+          if (res.ok) { on[x.t.key] = false; }
+        });
+        pw.value = '';
+        paint();
+      }, function (e) { out.textContent = e.message; paint(); });
+  });
+  setTimeout(function () { pw.focus(); }, 0);
 }
 
 

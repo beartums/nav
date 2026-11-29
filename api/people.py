@@ -14,10 +14,9 @@ Checked against Authentik 2026.8 (authentik/core/api/users.py):
                                                 on NAV_AUTHENTIK_PUBLIC_URL when that is set.
   POST /api/v3/core/users/{pk}/set_password/  {password} -> 204
 
-Sign-in ways:
-  google    nothing to set: an email-linked social login matches them by address
-  link      a one-time set-your-own-password link (needs a recovery flow on the brand)
-  password  a starting password nav generates and shows ONCE; they change it
+Everyone gets an Authentik password (2026-11-29): it is how people sign in when
+the internet is down (Google sign-in still links them by email when it is up).
+The admin types it, or nav generates one and shows it ONCE.
 
 Pure functions (validate, outside, password) import nothing outside the standard
 library, so they test without a network.
@@ -35,31 +34,33 @@ PUBLIC_URL = os.environ.get("NAV_AUTHENTIK_PUBLIC_URL", "").strip().rstrip("/")
 HOME_DOMAIN = os.environ.get("NAV_HOME_EMAIL_DOMAIN", "").strip().lstrip("@").lower()
 DEFAULT_GROUPS = [g.strip() for g in os.environ.get("NAV_NEW_PERSON_GROUPS", "family").split(",") if g.strip()]
 
-SIGNIN = ("google", "link", "password")
+MIN_PASSWORD = 8
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}$")
 EMAIL = re.compile(r"^[^@\s\"<>,;]+@[^@\s\"<>,;]+\.[^@\s\"<>,;]+$")
 
 
 def validate(body: dict[str, Any]) -> dict[str, Any]:
-    """{username, name, email, signin, groups} from a form, or ValueError naming the field."""
+    """{username, name, email, password?, groups} from a form, or ValueError naming the field.
+    No password: nav generates one (`generated` says so, and the answer shows it once)."""
     username = str(body.get("username") or "").strip()
     name = " ".join(str(body.get("name") or "").split())
     email = str(body.get("email") or "").strip()
-    signin = str(body.get("signin") or "google")
+    pw = str(body.get("password") or "")
     if not USERNAME.match(username):
         raise ValueError("username: lowercase letters, digits, '.', '_' or '-', 2 to 63 characters")
     if not name or len(name) > 120:
         raise ValueError("name: required, at most 120 characters")
     if not EMAIL.match(email) or len(email) > 254:
         raise ValueError("email: not an email address")
-    if signin not in SIGNIN:
-        raise ValueError(f"signin: one of {', '.join(SIGNIN)}")
+    if pw and len(pw) < MIN_PASSWORD:
+        raise ValueError(f"password: at least {MIN_PASSWORD} characters")
     groups = body.get("groups")
     if groups is None:
         groups = list(DEFAULT_GROUPS)
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         raise ValueError("groups: a list of group names")
-    return {"username": username, "name": name, "email": email, "signin": signin,
+    return {"username": username, "name": name, "email": email,
+            "password": pw or password(), "generated": not pw,
             "groups": list(dict.fromkeys(g.strip() for g in groups if g.strip()))}
 
 

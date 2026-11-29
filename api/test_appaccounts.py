@@ -373,6 +373,27 @@ def role(fn, routes, acc, admin, key="k"):
     return c
 
 
+class Passwords(unittest.TestCase):
+    def test_each_app_gets_the_new_password_without_the_old(self):
+        c = role(aa._pw_jellyfin, {"/Users/Password": _Resp(None, text="")}, {"id": "u1"}, "new-pass-1")
+        self.assertEqual(c.seen[0][:2], ("http://app/Users/Password", {"NewPw": "new-pass-1", "ResetPassword": False}))
+        c = role(aa._pw_audiobookshelf, {}, {"id": "a1"}, "new-pass-1")
+        self.assertEqual(c.seen[0][:2], ("PATCH http://app/api/users/a1", {"password": "new-pass-1"}))
+        c = role(aa._pw_immich, {}, {"id": "i1"}, "new-pass-1")
+        self.assertEqual(c.seen[0][:2], ("PUT http://app/api/admin/users/i1", {"password": "new-pass-1", "shouldChangePassword": False}))
+        c = role(aa._pw_seerr, {"/api/v1/user/7/settings/password": _Resp(None, text="")}, {"id": "7"}, "new-pass-1")
+        self.assertEqual(c.seen[0][1], {"newPassword": "new-pass-1"})
+        c = role(aa._pw_music_assistant, {"/api": _Resp({})}, {"id": "m1"}, "new-pass-1")
+        self.assertEqual(c.seen[0][1], {"command": "auth/user/update", "args": {"user_id": "m1", "password": "new-pass-1"}})
+
+    def test_never_the_owner_or_the_key_s_own_login(self):
+        with self.assertRaises(ValueError):
+            role(aa._pw_seerr, {}, {"id": "1"}, "new-pass-1")
+        for fn in (aa._pw_navidrome, aa._pw_pingvin):
+            with self.assertRaises(ValueError):
+                role(fn, {}, {"id": "1", "login": "Boss", "email": None}, "new-pass-1", key="boss:pw")
+
+
 class Roles(unittest.TestCase):
     def test_seerr_flips_only_the_admin_bit_and_never_the_owner(self):
         c = role(aa._role_seerr, {"/api/v1/user/7/settings/permissions": _Resp({"permissions": 32 | 2})},
