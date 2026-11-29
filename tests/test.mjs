@@ -4294,7 +4294,8 @@ test('access: a click stages a change, and Open PR sends them', async () => {
   await settle(window, () => doc.querySelector('.acc-staged'), 'staged cell');
   const post = seen.find((r) => r.url === 'api/admin/access/changes' && r.method === 'POST');
   assert.deepEqual(JSON.parse(post.body), { pk: 9, group: 'family', add: true, name: 'carol' });
-  assert.equal(doc.querySelector('.acc-gain').textContent, '+ Jotty');
+  assert.equal(doc.querySelector('.acc-gain').textContent, ' +1');
+  assert.match(doc.querySelector('.acc-gain').title, /Jotty/, 'the names are in the hover');
   assert.equal(doc.getElementById('adminpage-save').textContent, 'Open PR (1)');
   doc.getElementById('adminpage-save').click();
   await settle(window, () => /Pull request opened/.test(doc.getElementById('adminpage-note').textContent), 'pr link');

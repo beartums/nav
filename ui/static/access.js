@@ -802,19 +802,29 @@ function accessPage(h) {
       who.appendChild(div('note', u.email || u.username || ''));
       return who;
     }
+    // One line per person: "7 apps +4 −2". The names are in the hover (press
+    // and hold on touch) -- listing them widened every person's column.
     function appsCell(u) {
-      var apps = document.createElement('td');
-      apps.className = 'acc-apps';
+      var td = document.createElement('td');
+      td.className = 'acc-apps';
       var now = document.createElement('span');
       now.textContent = u.apps.length + ' app' + (u.apps.length === 1 ? '' : 's');
       now.title = u.apps.map(function (x) { return x.name; }).join('\n') || 'none';
-      apps.appendChild(now);
-      if (u.gains.length) { apps.appendChild(div('acc-gain', '+ ' + u.gains.join(', '))); }
-      if (u.losses.length) { apps.appendChild(div('acc-loss', '\u2212 ' + u.losses.join(', '))); }
-      if (u.unknown.length && (u.gains.length || u.losses.length)) {
-        apps.appendChild(div('note', "can't judge: " + u.unknown.join(', ')));
+      td.appendChild(now);
+      function count(cls, sign, names, what) {
+        if (!names.length) { return; }
+        var c = document.createElement('span');
+        c.className = cls;
+        c.textContent = ' ' + sign + names.length;
+        c.title = what + ':\n' + names.join('\n');
+        td.appendChild(c);
       }
-      return apps;
+      count('acc-gain', '+', u.gains, 'Gains with the staged changes');
+      count('acc-loss', '\u2212', u.losses, 'Loses with the staged changes');
+      if (u.unknown.length && (u.gains.length || u.losses.length)) {
+        count('acc-unknown', '?', u.unknown, "Can't judge (group-bound apps nav can't see)");
+      }
+      return td;
     }
     var slot = div('acc-slot');
     function groupsTable() {
