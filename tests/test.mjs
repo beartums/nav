@@ -4797,6 +4797,57 @@ test('access: every view filters people and columns, pivots (remembered per view
   assert.equal(saved.filters.groups.people, 'liz');
 });
 
+test('access: headings hide, drag to reorder and resize; Layout shows hidden ones and resets', async () => {
+  const VIEW = { enabled: true, repo: 'o/lab', base: 'main', last_pr: null, pending: [],
+    groups: [{ name: 'family', managed: true, path: 'tf/a.tf' }, { name: 'staff-media', managed: true, path: 'tf/a.tf' }],
+    users: [{ pk: 5, username: 'bear', name: 'Bear', email: 'b@x', groups: ['family'], live: [], drift: [], apps: [], gains: [], losses: [], unknown: [] },
+            { pk: 9, username: 'liz', name: 'Liz', email: 'liz@x', groups: [], live: [], drift: [], apps: [], gains: [], losses: [], unknown: [] }] };
+  const { window, doc } = await boot(APPS, null, (u) => (u.startsWith('api/admin/access') ? VIEW : null));
+  await enterAdmin(window, doc);
+  doc.getElementById('admin-tab-access').click();
+  await settle(window, () => doc.querySelector('.acc-scroll .acc-table'), 'groups table');
+  const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => r.firstChild.firstChild.textContent);
+  const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => t.firstChild ? t.firstChild.textContent : '');
+  const head = (id) => doc.querySelector('.acc-scroll [data-lay="' + id + '"]');
+  const fire = (el, type, init) => el.dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, ...(init || {}) }));
+  assert.deepEqual(heads(), ['Person', 'family', 'staff-media', 'Apps']);
+
+  head('cfamily').querySelector('.acc-hide').click();
+  assert.deepEqual(heads(), ['Person', 'staff-media', 'Apps'], 'x hides a column');
+  assert.equal(doc.getElementById('acc-layout').textContent, 'Hidden (1)');
+
+  // Drag Liz onto Bear: Liz goes first.
+  ['dragstart'].forEach((t) => fire(head('p9'), t));
+  fire(head('p5'), 'dragover'); fire(head('p5'), 'drop');
+  assert.deepEqual(rows(), ['Liz', 'Bear'], 'a row dragged onto another goes before it');
+
+  // The right edge of a heading resizes the whole column.
+  const grip = head('cstaff-media').querySelector('.acc-resize');
+  fire(grip, 'pointerdown', { clientX: 10 }); fire(grip, 'pointermove', { clientX: 130 }); fire(grip, 'pointerup', { clientX: 130 });
+  const idx = head('cstaff-media').cellIndex;
+  assert.equal(doc.querySelector('.acc-scroll tbody tr').cells[idx].style.width, '120px', 'cells follow the heading');
+
+  let saved = JSON.parse(window.localStorage.getItem('nav.accessView')).layouts.groups;
+  assert.deepEqual(saved.order.people, ['p9', 'p5']);
+  assert.equal(saved.width['cstaff-media'], 120);
+  assert.deepEqual(saved.hidden, { cfamily: 'family' });
+
+  doc.getElementById('acc-pivot').click();
+  await settle(window, () => doc.querySelector('.acc-pivoted'), 'pivoted');
+  assert.deepEqual(heads().slice(0, 3), ['Group', 'Liz', 'Bear'], 'order holds when pivoted');
+
+  doc.getElementById('acc-layout').click();
+  doc.querySelector('.acc-layout-pop .acc-unhide[data-lay="cfamily"]').click();
+  assert.ok(head('cfamily'), 'shown again from Layout');
+  assert.ok(doc.querySelector('.acc-layout-pop'), 'Layout stays open for the next one');
+  doc.getElementById('acc-layout-reset').click();
+  assert.deepEqual(heads().slice(0, 3), ['Group', 'Bear', 'Liz'], 'reset: the usual order');
+  saved = JSON.parse(window.localStorage.getItem('nav.accessView')).layouts.groups;
+  assert.deepEqual(saved.order, {}); assert.deepEqual(saved.width, {});
+  click(doc.querySelector('.acc-switch'));
+  assert.equal(doc.querySelector('.acc-layout-pop'), null, 'a click elsewhere closes Layout');
+});
+
 test('access: App accounts shows each app’s accounts against people, errors and orphans', async () => {
   const APPV = {
     apps: [{ key: 'jellyfin', label: 'Jellyfin', apps: ['jellyfin'], provision: 'manual', signin: 'own', error: null, count: 2 },
