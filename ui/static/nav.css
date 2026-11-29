@@ -578,7 +578,9 @@ body.admin-page #adminpage-body:has(.acc-scroll) { max-width:none; grid-template
 .acc-cell:disabled { cursor:default; opacity:.5; }
 .acc-staged { border-color:var(--accent); border-style:dashed; font-weight:700; }
 .acc-drift { box-shadow:inset 0 -2px 0 #d9a400; }
-.acc-gain { color:#2f8a4a; } .acc-loss { color:#c0392b; }
+.acc-gain { color:#2f8a4a; } .acc-loss { color:#c0392b; } .acc-unknown { color:var(--muted); }
+.acc-table td.acc-apps { white-space:nowrap; }
+.acc-apps [title] { cursor:help; }
 /* Connections dialog (connections.js). */
 fieldset.conn { border:1px solid var(--line); border-radius:8px; margin:10px 0 0; padding:6px 12px 10px; }
 fieldset.conn legend { font-weight:600; padding:0 4px; }
