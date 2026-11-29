@@ -1288,3 +1288,61 @@ fieldset.conn.conn-healthy { border-color:#2f8a4a; box-shadow:inset 3px 0 0 #2f8
 .dlg > :first-child { cursor:move; user-select:none; }
 /* A staged change, not applied yet. */
 .mus-changed { outline:2px dashed var(--accent); outline-offset:1px; }
+
+/* --- Connections: its two pages as tabs inside the tab (connections.js) --- */
+.conn-subtabs { margin-bottom:12px; }
+
+/* --- Jobs (jobs.js) --------------------------------------------------------- */
+.job-group { margin:0 0 22px; }
+.job-group h3 { margin:0 0 2px; font-size:15px; }
+.job-group > .note { margin-bottom:6px; }
+.job-row { display:flex; gap:10px; align-items:flex-start; padding:9px 10px; border:1px solid var(--line);
+  border-radius:8px; background:var(--card); margin-top:6px; }
+.job-row.job-changed { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+.job-ind { flex:none; display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px;
+  border-radius:50%; font-size:13px; font-weight:700; cursor:help; margin-top:1px; }
+.job-ok { background:color-mix(in srgb, #2f8a4a 18%, transparent); color:#2f8a4a; }
+.job-failed { background:color-mix(in srgb, #c0392b 18%, transparent); color:#c0392b; }
+.job-running { background:color-mix(in srgb, var(--accent) 20%, transparent); color:var(--accent); }
+.job-paused { background:color-mix(in srgb, #b26b00 18%, transparent); color:#b26b00; }
+.job-none { background:color-mix(in srgb, var(--muted) 18%, transparent); color:var(--muted); }
+.job-main { flex:1; min-width:0; }
+.job-name { font-weight:600; }
+.job-desc { font-size:13px; }
+.job-sub { font-size:12px; color:var(--muted); }
+.job-side { flex:none; display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:flex-end; max-width:46%; }
+.job-btn { font:inherit; font-size:13px; padding:3px 10px; border:1px solid var(--line); border-radius:6px;
+  background:var(--bg); color:var(--fg); cursor:pointer; }
+.job-btn:disabled { opacity:.5; cursor:default; }
+.job-btn[aria-pressed="true"] { background:color-mix(in srgb, #b26b00 22%, transparent); border-color:#b26b00; }
+.job-cron { font:12px ui-monospace, Menlo, Consolas, monospace; width:11em; padding:3px 6px;
+  border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+.job-cron.job-bad { border-color:#c0392b; }
+.job-cmd { display:flex; gap:6px; align-items:center; margin-top:4px; }
+.job-cmd code { font-size:12px; background:var(--bg); padding:2px 6px; border-radius:4px; overflow-wrap:anywhere; }
+.job-progress { display:flex; gap:8px; align-items:center; margin-top:4px; }
+.job-bar { flex:0 0 160px; height:8px; border-radius:4px; background:color-mix(in srgb, var(--muted) 22%, transparent);
+  overflow:hidden; cursor:help; }
+.job-bar-fill { height:100%; width:0; background:var(--accent); transition:width .6s; }
+.job-bar-late .job-bar-fill { background:#b26b00; }
+.job-bar-unknown .job-bar-fill { width:30%; animation:job-slide 1.6s linear infinite; }
+@keyframes job-slide { from { transform:translateX(-100%); } to { transform:translateX(340%); } }
+.job-hbar { margin-bottom:8px; }
+.job-filter { font:inherit; font-size:13px; padding:3px 6px; }
+.job-run-row { display:grid; grid-template-columns:22px minmax(0,2fr) minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto;
+  gap:10px; align-items:center; padding:6px 8px; border-bottom:1px solid var(--line); font-size:13px; }
+.job-run-name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.job-run-took, .job-run-how { color:var(--muted); }
+.job-dlg { width:min(860px, calc(100vw - 32px)); }
+.job-dlg-head { display:flex; align-items:center; gap:8px; justify-content:space-between; padding-bottom:8px;
+  border-bottom:1px solid var(--line); margin-bottom:8px; }
+.job-facts { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:13px; margin-bottom:8px; }
+.job-facts .job-sub { flex-basis:100%; }
+.job-log { margin:0; max-height:60vh; overflow:auto; background:#111; color:#ddd; padding:10px; border-radius:6px;
+  font:12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:700px) {
+  .job-row { flex-wrap:wrap; }
+  .job-side { max-width:none; flex-basis:100%; justify-content:flex-start; }
+  .job-run-row { grid-template-columns:22px 1fr auto; }
+  .job-run-when, .job-run-took, .job-run-how { display:none; }
+}

@@ -30,6 +30,67 @@ var CONN_KEY_WORDS = {
   unreadable: function () { return 'Stored key cannot be decrypted (the master key changed) — enter it again'; }
 };
 
+// The Connections tab (admin-pages.js): its two pages as tabs inside it --
+// Integrations and User management -- as pressed buttons like the Users page's
+// views. Each sub-page gets its own Save button (a fresh one, as each admin tab
+// does), and switching away from unsaved edits asks first. ?sub= in the URL.
+var CONN_SUBS = [
+  ['integrations', 'Integrations', 'Where widgets reach each app, and with which key'],
+  ['users', 'User management', 'The apps nav reads, and creates or changes accounts in']
+];
+function connectionsTabs(h) {
+  h.body.innerHTML = '';
+  var bar = document.createElement('div');
+  bar.className = 'acc-switch conn-subtabs';
+  bar.setAttribute('role', 'tablist');
+  var inner = document.createElement('div');
+  inner.className = 'conn-subpage';
+  h.body.appendChild(bar);
+  h.body.appendChild(inner);
+  var cur = null, sub = null;
+  CONN_SUBS.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'admin-sub-' + s[0];
+    b.dataset.sub = s[0];
+    b.textContent = s[1];
+    b.title = s[2];
+    b.setAttribute('role', 'tab');
+    b.addEventListener('click', function () {
+      if (cur === s[0] || !adminLeaveOk()) { return; }
+      open(s[0], {});
+      syncURL(true);
+    });
+    bar.appendChild(b);
+  });
+  function open(which, want) {
+    cur = which;
+    [].forEach.call(bar.children, function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.sub === which));
+      b.setAttribute('aria-selected', String(b.dataset.sub === which));
+    });
+    var fresh = h.save.cloneNode(true);
+    h.save.replaceWith(fresh);
+    fresh.textContent = 'Save';
+    fresh.disabled = false;
+    fresh.hidden = false;
+    fresh.onclick = null;
+    h.save = fresh;
+    h.note.textContent = '';
+    h.setDirty(false);
+    sub = { body: inner, note: h.note, save: fresh, want: want || {}, onURL: null, setDirty: h.setDirty };
+    urlPageSet({ sub: which, conn: null });
+    inner.innerHTML = '';
+    connectionsPage(sub, which);
+  }
+  // Back/Forward: the other sub-page, or another connection in this one.
+  h.onURL = function (w) {
+    var which = w.sub === 'users' ? 'users' : 'integrations';
+    if (which !== cur) { open(which, w); } else if (sub.onURL) { sub.onURL(w); }
+  };
+  open(h.want.sub === 'users' ? 'users' : 'integrations', h.want);
+}
+
 // Two pages over the same connections (admin-pages.js): `integrations`, what
 // widgets use (plus custom ones for remote widgets), and `users`, the apps
 // read for their accounts. One read for both (Seerr, Mealie, choreboard) is on

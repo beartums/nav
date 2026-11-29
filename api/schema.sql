@@ -384,3 +384,24 @@ CREATE TABLE IF NOT EXISTS music_prefs (
     by_whom   TEXT        NOT NULL,
     at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Jobs page (jobs.py): every run of a catalogued CronJob, recorded by nav-api
+-- once a minute from the cluster. Kubernetes keeps only the last few Jobs (and
+-- their pods, so their logs) per CronJob; this is the history that outlives
+-- them. log_tail: the end of the log, kept when the run finished ('' when its
+-- pod was already gone). Rows older than 180 days are dropped.
+CREATE TABLE IF NOT EXISTS job_runs (
+    uid         TEXT        PRIMARY KEY,          -- the Kubernetes Job's uid
+    job_id      TEXT        NOT NULL,             -- the catalog's id
+    namespace   TEXT        NOT NULL,
+    name        TEXT        NOT NULL,             -- the Job's name
+    started_at  TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    state       TEXT        NOT NULL,             -- running, ok, failed, pending
+    manual      BOOLEAN     NOT NULL DEFAULT false,
+    started_by  TEXT,
+    log_tail    TEXT,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS job_runs_by_time ON job_runs (started_at DESC);
