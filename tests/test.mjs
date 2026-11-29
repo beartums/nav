@@ -2676,7 +2676,11 @@ test('the calendar steps a week or a month, only as far as its range', async () 
   const t = new window.Date(), nm = new window.Date(t.getFullYear(), t.getMonth() + 1, 1);
   assert.equal(el.querySelector('.cal-month-name').textContent,
     nm.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
-  assert.equal(el.querySelector('.cal-today'), null, 'today is not in next month');
+  // Today can still be on the grid: next month's first row starts on the Sunday on
+  // or before the 1st, which is today when today is that Sunday (2026-11-29). It is
+  // never one of next month's own days.
+  const todayCell = el.querySelector('.cal-today');
+  assert.ok(!todayCell || todayCell.classList.contains('cal-out'), 'today is not one of next month\'s days');
 
   // An agenda (chosen, never forced by size) marks itself.
   const narrow = doc.createElement('div');
