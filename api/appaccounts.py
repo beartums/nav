@@ -976,3 +976,95 @@ def is_last_admin(accounts: list[dict[str, Any]], acc: dict[str, Any]) -> bool:
     """Would revoking `acc` leave the app with no enabled admin?"""
     return acc.get("role") == "admin" and not any(
         a is not acc and a.get("role") == "admin" and not a.get("disabled") for a in accounts)
+
+
+# --- setting a password (Access -> App accounts -> key beside a person) -------------
+# One call per app that replaces an account's own password, by the id its list gave,
+# with the same Connections key; no current password (an admin setting someone
+# else's). From each app's source at the deployed release (2026-11-29). Only apps
+# where people type a password of their own; apps signed in through Authentik have
+# no password worth setting. Never the account nav's key signs in as.
+
+PwSet = Callable[[Any, str, str, dict[str, Any], str], Awaitable[None]]   # (client, base, key, account, password)
+PASSWORDS: dict[str, PwSet] = {}
+
+
+def password_setter(key: str, fn: PwSet) -> None:
+    if key not in ADAPTERS:
+        raise ValueError(f"password setter {key!r}: unknown app")
+    PASSWORDS[key] = fn
+
+
+async def _pw_jellyfin(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # UserController.UpdateUserPassword: POST /Users/Password?userId= {NewPw}; an
+    # administrator changing another user isn't asked for CurrentPw.
+    r = await client.post(base + "/Users/Password", params={"ApiKey": key, "userId": _need_id(acc)},
+                          json={"NewPw": pw, "ResetPassword": False})
+    r.raise_for_status()
+
+
+async def _pw_navidrome(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # PUT /api/user/{id} writes every column: the user as read plus `password` (json
+    # for NewPassword); validatePasswordChange skips currentPassword for an admin
+    # changing someone else.
+    _not_self("Navidrome", key, acc)
+    _login(key, "Navidrome")
+    uid = _need_id(acc)
+    r = await nd_call(client, "get", base, key, f"/api/user/{uid}")
+    await nd_call(client, "put", base, key, f"/api/user/{uid}", r.json() | {"password": pw})
+
+
+async def _pw_audiobookshelf(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # UserController.update: PATCH /api/users/{id} {password}; signs their sessions out.
+    r = await client.patch(f"{base}/api/users/{_need_id(acc)}", headers={"Authorization": f"Bearer {key}"},
+                           json={"password": pw})
+    r.raise_for_status()
+
+
+async def _pw_immich(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # user-admin.controller: PUT /api/admin/users/{id} {password}; key permission adminUser.update.
+    r = await client.put(f"{base}/api/admin/users/{_need_id(acc)}", headers={"x-api-key": key},
+                         json={"password": pw, "shouldChangePassword": False})
+    r.raise_for_status()
+
+
+async def _pw_pingvin(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # user.controller: PATCH /api/users/{id} {password} (admin); its password policy applies.
+    _not_self("Pingvin", key, acc)
+    user, password = _login(key, "Pingvin")
+    lg = await client.post(base + "/api/auth/signIn",
+                           json={("email" if "@" in user else "username"): user, "password": password})
+    lg.raise_for_status()
+    tok = (lg.json() or {}).get("accessToken")
+    if not tok:
+        raise ValueError("Pingvin: no access token (is TOTP on for this admin?)")
+    r = await client.patch(f"{base}/api/users/{_need_id(acc)}", headers={"Cookie": f"access_token={tok}"},
+                           json={"password": pw})
+    r.raise_for_status()
+
+
+async def _pw_seerr(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # usersettings.ts: POST /api/v1/user/{id}/settings/password {newPassword}; MANAGE_USERS
+    # changing someone else just sets it. It signs in only while local sign-in is on.
+    uid = _need_id(acc)
+    if uid == "1":
+        raise ValueError("user 1 is the owner: change it in Seerr itself")
+    r = await client.post(f"{base}/api/v1/user/{uid}/settings/password", headers={"X-Api-Key": key},
+                          json={"newPassword": pw})
+    r.raise_for_status()
+
+
+async def _pw_music_assistant(client: Any, base: str, key: str, acc: dict[str, Any], pw: str) -> None:
+    # webserver/auth.py: auth/user/update {user_id, password}; admins may set anyone's.
+    r = await client.post(base + "/api", headers={"Authorization": f"Bearer {key}"},
+                          json={"command": "auth/user/update", "args": {"user_id": _need_id(acc), "password": pw}})
+    r.raise_for_status()
+    body = r.json()
+    if isinstance(body, dict) and body.get("error_code"):
+        raise ValueError(f"Music Assistant: {body.get('details') or body.get('error_code')}")
+
+
+for _k, _f in (("jellyfin", _pw_jellyfin), ("navidrome", _pw_navidrome), ("audiobookshelf", _pw_audiobookshelf),
+               ("immich", _pw_immich), ("pingvin", _pw_pingvin), ("seerr", _pw_seerr), ("jellyseerr", _pw_seerr),
+               ("music-assistant", _pw_music_assistant)):
+    password_setter(_k, _f)

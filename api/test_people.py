@@ -10,11 +10,14 @@ import people
 class Validate(unittest.TestCase):
     def test_good_and_defaults(self):
         p = people.validate({"username": "alex", "name": "  Alex   Doe ", "email": "a@x.test"})
-        self.assertEqual((p["name"], p["signin"]), ("Alex Doe", "google"))
+        self.assertEqual(p["name"], "Alex Doe")
+        self.assertTrue(p["generated"], "no password typed: nav makes one")
+        self.assertEqual(len(p["password"]), 16)
         self.assertEqual(p["groups"], people.DEFAULT_GROUPS)
-        p = people.validate({"username": "a.b-c_d", "name": "A", "email": "a@x.test", "signin": "password",
+        p = people.validate({"username": "a.b-c_d", "name": "A", "email": "a@x.test", "password": "typed-it-1",
                              "groups": ["family", "family", " staff "]})
         self.assertEqual(p["groups"], ["family", "staff"])
+        self.assertEqual((p["password"], p["generated"]), ("typed-it-1", False))
 
     def test_refusals_name_the_field(self):
         for body, field in (({"username": "Alex", "name": "A", "email": "a@x.test"}, "username"),
@@ -22,7 +25,7 @@ class Validate(unittest.TestCase):
                             ({"username": "al ex", "name": "A", "email": "a@x.test"}, "username"),
                             ({"username": "alex", "name": "", "email": "a@x.test"}, "name"),
                             ({"username": "alex", "name": "A", "email": "nope"}, "email"),
-                            ({"username": "alex", "name": "A", "email": "a@x.test", "signin": "sms"}, "signin"),
+                            ({"username": "alex", "name": "A", "email": "a@x.test", "password": "short"}, "password"),
                             ({"username": "alex", "name": "A", "email": "a@x.test", "groups": "family"}, "groups")):
             with self.assertRaises(ValueError) as cm:
                 people.validate(body)

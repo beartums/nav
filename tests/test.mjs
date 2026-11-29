@@ -4337,8 +4337,7 @@ test('access: + Add person checks the name, creates, stages groups and outside a
   const groupBtns = [...dlg.querySelectorAll('.person-groups .person-choice')];
   assert.deepEqual(groupBtns.map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
                    [['family', 'true'], ['staff', 'false']], 'managed groups only, the default pressed');
-  assert.deepEqual([...dlg.querySelectorAll('.person-signin .person-choice')].map((b) => b.getAttribute('aria-pressed')),
-                   ['true', 'false', 'false'], 'Google by default, as pressed buttons');
+  assert.equal(doc.getElementById('person-password').value, '', 'no password typed: nav makes one');
   const type = (id, v) => { const i = doc.getElementById(id); i.value = v; i.dispatchEvent(new window.Event('input')); };
   type('person-username', 'carol');
   type('person-name', 'Alex Doe');
@@ -4349,12 +4348,15 @@ test('access: + Add person checks the name, creates, stages groups and outside a
   type('person-username', 'alex');
   await settle(window, () => !create.disabled, 'Create enabled once the check clears', 1000);
   assert.match(dlg.querySelector('.person-edge').textContent, /Outside access: staged/);
-  dlg.querySelectorAll('.person-signin .person-choice')[2].click();
+  type('person-password', 'short');
+  assert.ok(create.disabled, 'a typed password must be 8+ characters');
+  type('person-password', '');
+  await settle(window, () => !create.disabled, 'empty is fine: nav makes one', 1000);
   create.click();
   await settle(window, () => doc.getElementById('person-done'), 'result');
   const post = seen.find((r) => r.url === 'api/admin/access/people' && r.method === 'POST');
   assert.deepEqual(JSON.parse(post.body), { username: 'alex', name: 'Alex Doe', email: 'alex@mail.test',
-                                            signin: 'password', groups: ['family'] });
+                                            password: '', groups: ['family'] });
   assert.equal(doc.getElementById('person-secret').textContent, 'Start1Pass2Word3', 'the starting password, shown once');
   assert.match(dlg.textContent, /Authentik user alex \(12\)/);
   assert.match(dlg.textContent, /Groups staged: family/);
@@ -4591,7 +4593,7 @@ test('access: + beside a person makes accounts: a way per app, one password, an 
   assert.deepEqual(JSON.parse(seen.find((r) => r.method === 'PUT' && r.url === 'api/admin/access/apps/links').body),
                    { app: 'choreboard', account: 'lizzie', pk: 9 });
   assert.deepEqual(JSON.parse(seen.find((r) => r.method === 'POST' && r.url === 'api/admin/access/apps/create').body),
-                   { pk: 9, apps: { jellyfin: 'create', plex: 'managed' }, password: 'correct horse', admins: [] });
+                   { pk: 9, apps: { jellyfin: 'create', plex: 'managed' }, password: 'correct horse', admins: [], authentik: false });
   assert.match(dlg.querySelector('.make-results').textContent, /Choreboard: matched to lizzie; gave the choreboard member/);
   assert.equal(pw.value, '', 'the password is cleared once sent');
 });
@@ -5146,4 +5148,48 @@ test('jobs: History lists runs; Details shows the result and the log', async () 
   assert.match(doc.querySelector('.job-facts').textContent, /Run failed/);
   assert.match(doc.querySelector('.job-facts').textContent, /kept when the run finished/);
   assert.ok(doc.querySelector('.job-dlg').classList.contains('dlg'), 'a movable dialog');
+});
+
+test('access: the key beside a person sets one password in Authentik and their app accounts', async () => {
+  const APPV = {
+    apps: [{ key: 'jellyfin', label: 'Jellyfin', apps: ['jellyfin'], provision: 'manual', signin: 'own', error: null, count: 1,
+             password: true, create: null, admin: null },
+           { key: 'mealie', label: 'Mealie', apps: ['mealie'], provision: 'first', signin: 'header', error: null, count: 1,
+             password: false, create: null, admin: null },
+           { key: 'immich', label: 'Immich', apps: ['immich'], provision: 'manual', signin: 'oidc', error: null, count: 0,
+             password: true, create: null, admin: null }],
+    people: [{ pk: 9, name: 'Liz', email: 'liz@x.test', username: 'liz',
+               cells: { jellyfin: { status: 'account', role: 'user', disabled: false, login: 'Liz', key: 'liz' },
+                        mealie: { status: 'account', role: 'user', disabled: false, login: 'liz', key: 'liz' },
+                        immich: { status: 'missing', provision: 'manual' } } }],
+    orphans: {}
+  };
+  const { window, doc, seen } = await boot(APPS, null, (u) =>
+    u === 'api/admin/access' ? { enabled: false }
+      : u === 'api/admin/access/apps/password' ? { results: { authentik: { ok: true, detail: 'Authentik password set' },
+                                                              jellyfin: { ok: false, detail: 'HTTP 400: too short' } } }
+      : u.startsWith('api/admin/access/apps') ? APPV : null);
+  await enterAdmin(window, doc);
+  doc.getElementById('admin-tab-access').click();
+  await settle(window, () => doc.querySelector('.acc-switch [data-view="apps"]'), 'switch');
+  doc.querySelector('.acc-switch [data-view="apps"]').click();
+  await settle(window, () => doc.querySelector('.acc-pw'), 'the key');
+  doc.querySelector('.acc-pw').click();
+  const dlg = doc.getElementById('pw-dlg');
+  const btn = (k) => dlg.querySelector(`.pw-target[data-app="${k}"] button`);
+  assert.equal(btn('authentik').getAttribute('aria-pressed'), 'true', 'Authentik pressed by default');
+  assert.equal(btn('jellyfin').getAttribute('aria-pressed'), 'true', 'an account with its own password: pressed');
+  assert.ok(btn('mealie').disabled, 'no password nav can set: listed, not pressable');
+  assert.ok(!btn('immich'), 'no account there: not listed');
+  const go = doc.getElementById('pw-set');
+  assert.ok(go.disabled, 'no password yet');
+  const i = doc.getElementById('pw-password'); i.value = 'correct horse'; i.dispatchEvent(new window.Event('input'));
+  assert.equal(go.textContent, 'Set (2)');
+  go.click();
+  await settle(window, () => dlg.querySelectorAll('.make-result').length === 2, 'results');
+  const post = seen.find((r) => r.url === 'api/admin/access/apps/password');
+  assert.deepEqual(JSON.parse(post.body), { pk: 9, password: 'correct horse', authentik: true, apps: { jellyfin: 'liz' } });
+  assert.match(dlg.textContent, /Jellyfin: HTTP 400: too short/);
+  assert.equal(btn('authentik').getAttribute('aria-pressed'), 'false', 'done: unpressed');
+  assert.equal(btn('jellyfin').getAttribute('aria-pressed'), 'true', 'failed: still pressed to retry');
 });
