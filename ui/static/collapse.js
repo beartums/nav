@@ -8,10 +8,10 @@
 // members are hidden. Whether one is collapsed is this viewer's choice, kept
 // per device (localStorage, a convenience).
 //
-// What was below it moves up into the room it gave back -- unless something
-// else is in the way: a thing that is also under something that stays put
-// stays put too, and what is below a thing that moved follows it. Only the
-// drawing moves; no cell is saved.
+// What was below it moves up into the room it gave back, as far as nothing is
+// in the way: empty space never holds it, but something it would run into
+// (in any column it covers) stops it there; what is below a thing that moved
+// follows it. Only the drawing moves; no cell is saved.
 // While arranging, everything is drawn open, where it is stored.
 'use strict';
 
@@ -68,21 +68,24 @@ function foldPlan(items, groups) {
     var foldedHere = t.g && isFolded(t.g);
     var h = foldedHere ? tr : t.h;
     if (foldedHere) { height[t.g.id] = tr; }
-    // How far it may come up: in each column it covers, the nearest thing
-    // above it came up by some rows (plus what a collapsed one gave back); it
-    // comes up by the least of those -- one part under something that stays
-    // put holds the whole of it. Columns with nothing above don't limit it,
-    // and with nothing above at all there is no reason to move.
-    var want = Infinity;
+    // How far it may come up: into the room freed above it -- as much as the
+    // most that anything above it (sharing a column) came up -- but in every
+    // column it covers, no further than the space to what is above it there
+    // now (the gap it had, plus however far that thing came up). Empty space
+    // never holds it; only something it would run into does.
+    var most = 0, room = Infinity;
     for (var c = t.x; c < t.x + t.w; c++) {
       var near = null;
       placed.forEach(function (a) {
         if (a.shape || c < a.x || c >= a.x + a.w || a.y + a.h0 > t.y) { return; }
         if (!near || a.y + a.h0 > near.y + near.h0) { near = a; }
       });
-      if (near) { want = Math.min(want, near.s + near.freed); }
+      if (!near) { continue; }
+      var moved = near.s + near.freed;
+      most = Math.max(most, moved);
+      room = Math.min(room, t.y - (near.y + near.h0) + moved);
     }
-    if (!isFinite(want)) { want = 0; }
+    var want = most > 0 ? Math.max(0, Math.min(most, room)) : 0;
     // As far as that, without landing on anything already placed.
     var s = want;
     if (!t.shape) {

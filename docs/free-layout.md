@@ -46,9 +46,10 @@ Status (2026-10-25):
   still under New widget.
 - v1.36.0 (also): collapsible groups (collapse.js). A frame or growing group
   marked `collapsible` gets ▾/▸; folded (per device) it is its title alone,
-  its contents hidden, and what is below comes up -- by the least that the
-  nearest thing above it moved in each column it covers, so one part under
-  something that stays put holds it. Drawing only; arranging shows it open.
+  its contents hidden, and what is below comes up into the room freed --
+  as far as the most that anything above it moved, but never past what it
+  would meet in any column it covers (empty space never holds it; v1.36.2).
+  Drawing only; arranging shows it open.
 - Dropped for now: keyboard moves. Later, maybe: free templates.
 
 ## The problem with today's grid
