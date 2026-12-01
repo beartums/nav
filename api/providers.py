@@ -60,6 +60,8 @@ CAL_LOOK = {
 # Layouts a widget can be pinned to (the page's WX_FIXED / CHORE_FIXED): each
 # names what it shows; auto picks one from the widget's size.
 WX_LAYOUTS = ("line", "line with hours", "card", "now and hours", "big card", "now, details and hours", "full")
+WEEK_LAYOUTS = ("today", "today with names", "week strip", "small week", "week", "week with temperatures",
+                "a row per day", "week and today's list", "big week")
 CHORE_LAYOUTS = ("today, initials", "today, names", "week of initials", "small week", "week", "week with names",
                  "a row per day", "tall week", "tall week with names")
 
@@ -1104,6 +1106,9 @@ class CombinedWeek(Provider):
         "mark_icon": {"type": "string", "label": "Icon for those", "default": "🏟"},
         "rows": {"type": "string", "label": "Calendar widgets shown as rows (names, comma-separated)", "default": ""},
         "week_start": WEEK_START,
+        "layout": {"type": "enum", "label": "Layout", "default": "auto", "choices": ["auto", *WEEK_LAYOUTS]},
+        "peek_layout": {"type": "enum", "label": "Pop-up shows", "default": "most detail",
+                        "choices": ["most detail", *WEEK_LAYOUTS]},
     }
 
     @classmethod
@@ -1132,6 +1137,7 @@ class CombinedWeek(Provider):
         rows = got[(1 if wx_ref else 0) + len(marks):]
         out: dict[str, Any] = {
             "label": config["label"], "week_start": WEEKDAYS.index(config["week_start"]), "warnings": warnings,
+            "layout": config.get("layout", "auto"), "peek_layout": config.get("peek_layout", "most detail"),
             "weather": week.weather_days(wx[0]) if wx and wx[0] else {},
             "units": ((wx[0] or {}).get("data") or {}).get("units") if wx else None,
             "marks": [{"label": ref, "icon": config["mark_icon"] or "●", "def": d, "events": week.events_of(p, d)}

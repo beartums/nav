@@ -1098,6 +1098,21 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 .wk-pop-wx { display:flex; align-items:center; gap:4px; font-size:12px; }
 .wk-pop-h { font-size:11px; color:var(--muted); margin-top:4px; display:flex; justify-content:space-between; }
 .wk-pop-link { font-size:11px; }
+/* The combined week's other layouts (weekLine, weekByDay, weekTodayList). */
+.wk-line { gap:8px; }
+.wk-lwx { display:inline-flex; align-items:center; gap:3px; font-size:12px; }
+.wk-lmark { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.wk-lrow { display:inline-flex; align-items:center; gap:4px; }
+.wk-lrow-h { font-size:11px; color:var(--muted); }
+.wk-line .wk-row, .wk-dwhat .wk-row { height:auto; justify-content:flex-start; }
+.wk-sday { flex-wrap:nowrap; }
+.wk-count { font-size:10px; font-weight:700; color:var(--fg); background:color-mix(in srgb, var(--fg) 10%, transparent); border-radius:6px; padding:0 4px; }
+.wk-dwhat { display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; }
+.wk-drow { align-items:center; }
+.wk-row.wk-row-chips { height:auto; flex-direction:column; align-items:stretch; gap:2px; padding:0 2px; }
+.wk-row-chips .cal-chip .cal-t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+.wk-today { margin-top:6px; }
+.wk-compact .wk-day1 { height:16px; flex-direction:row; justify-content:center; gap:3px; align-items:baseline; }
 
 /* --- dashboard tabs --------------------------------------------------- */
 #dashtabs { display:flex; flex-wrap:wrap; gap:4px; margin:-6px 0 16px; border-bottom:1px solid var(--line); }

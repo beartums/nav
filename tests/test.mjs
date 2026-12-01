@@ -5620,3 +5620,27 @@ test('a widget drawn before its cell is on the page redraws once from the room i
   window.fillWidget(body, 77);
   assert.equal(body._measured, false, 'off the page: a guess, to be redrawn when laid out');
 });
+
+test('the combined week has nine layouts by size, its height bands from what it shows; pinnable; pops up as the big week', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const data = { label: 'This week', week_start: 0, units: { temp: '°F' },
+    weather: { [today]: { icon: 'clear', hi: 64, lo: 51, text: 'Clear' } },
+    marks: [{ label: 'Barclays Center', icon: '🏟', events: [{ date: today, title: '7:30 PM Nets vs Knicks' }] }],
+    rows: [{ label: 'Chores', events: [{ date: today, title: 'Bins', initial: 'C', series: 3, who: 'Cara', name: 'Bins' }] }] };
+  const at = (span, layout) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { ...data, layout } }, { key: 'wk' + span + layout, size: 'L', span });
+    return el;
+  };
+  assert.equal(at([3, 1]).dataset.wkLayout, 'ss');
+  assert.match(at([3, 1]).querySelector('.wk-line').textContent, /64\/51.*🏟/, 'today: weather, the mark, who');
+  assert.ok(at([6, 1]).querySelector('.cal-cline-h'), 'medium: says Today, and names things');
+  assert.equal(at([12, 1]).querySelectorAll('.wk-sday').length, 7, 'long: the week as a strip');
+  assert.equal(at([3, 6]).querySelectorAll('.wk-drow').length, 7, 'tall and narrow: a row per day');
+  assert.ok(at([6, 6]).querySelector('.wk-today'), 'tall: today\'s list under the grid');
+  assert.ok(at([12, 6]).querySelector('.wk-row-chips .cal-pchip'), 'tall and long: names in the grid');
+  assert.equal(at([12, 1], 'big week').dataset.wkLayout, 'lt', 'pinned');
+  assert.equal(window.peekLayout({ shape: 'week', data: {} }), 'big week');
+});

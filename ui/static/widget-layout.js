@@ -413,7 +413,8 @@ function showPeek(cell, defId, payload) {
 function peekLayout(p) {
   var data = (p && p.data) || {};
   if (data.peek_layout && data.peek_layout !== 'most detail') { return data.peek_layout; }
-  return data.strip ? 'columns' : null;
+  if (data.strip) { return 'columns'; }
+  return p && p.shape === 'week' ? 'big week' : null;
 }
 function peekPayload(p) {
   var lay = peekLayout(p);
