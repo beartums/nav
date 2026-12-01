@@ -507,6 +507,19 @@ body.editing #editor { display:block; }
 .cal-chip .cal-s { font-size:10px; color:var(--muted); overflow:hidden; text-overflow:ellipsis;
                    white-space:nowrap; }
 .cal-done { opacity:.55; }
+/* A chore's state on its initial (choreMark): done is filled with a tick, to do
+   is a ring in the person's colour, missed is a red dashed ring. A done chip
+   keeps its initial at full strength; its words fade. */
+.cal-pchip.cal-done { opacity:1; }
+.cal-pchip.cal-done .cal-t, .cal-pchip.cal-done .cal-who, .cal-pchip.cal-done .cal-ic { opacity:.6; }
+.cal-init.cs-done, .wk-init.cs-done { position:relative; overflow:visible; }
+.cal-init.cs-done::after, .wk-init.cs-done::after { content:'✓'; position:absolute; right:-4px; bottom:-3px;
+  width:9px; height:9px; border-radius:50%; background:var(--status-good); color:#fff; font:700 6px/9px system-ui, sans-serif;
+  text-align:center; box-shadow:0 0 0 1px var(--card); }
+.cal-init.cs-todo, .wk-init.cs-todo { background:transparent !important; color:var(--cal-c) !important;
+  box-shadow:inset 0 0 0 1.5px var(--cal-c) !important; }
+.cal-init.cs-missed, .wk-init.cs-missed { background:transparent !important; color:var(--cal-c) !important;
+  box-shadow:none !important; outline:1.5px dashed var(--status-crit); outline-offset:-1.5px; }
 .cal-agenda li .cal-chip { flex:1; }
 .cal-week { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px; }
 .cal-col { display:flex; flex-direction:column; gap:2px; min-width:0; }
@@ -1129,7 +1142,7 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 .wk-cline .cal-t { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cal-sdname img.wk-mimg { margin-left:4px; }
 .wk-cline-2 .cal-pline { align-items:flex-start; }
-.wk-cline-2 .cal-t { white-space:normal; overflow-wrap:break-word; word-break:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:1.2; }
+.wk-cline-2 .cal-t { white-space:normal; overflow-wrap:normal; word-break:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:1.2; }
 .wk-card .wk-row { height:auto; justify-content:flex-start; flex-wrap:wrap; }
 img.wk-mimg { width:auto; display:inline-block; vertical-align:middle; flex:none; }
 .wk-appicon { display:inline-flex; width:15px; height:15px; flex:none; }

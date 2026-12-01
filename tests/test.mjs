@@ -5644,3 +5644,25 @@ test('the combined week has nine layouts by size, its height bands from what it 
   assert.equal(at([12, 1], 'big week').dataset.wkLayout, 'lt', 'pinned');
   assert.equal(window.peekLayout({ shape: 'week', data: {} }), 'big week');
 });
+
+test('a chore\'s initial says whether it is done, to do, missed or skipped -- no room needed for a tick', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date()), past = window.calAdd(today, -2), next = window.calAdd(today, 2);
+  const st = (e) => { const el = doc.createElement('i'); window.choreMark(el, { initial: 'T', who: 'Toby', name: 'Bins', series: 1, ...e }); return el; };
+  assert.ok(st({ date: past, done: true }).classList.contains('cs-done'));
+  assert.ok(st({ date: past }).classList.contains('cs-missed'), 'a day gone by, not done: missed');
+  assert.ok(st({ date: next }).classList.contains('cs-todo'));
+  assert.ok(st({ date: today }).classList.contains('cs-todo'), 'today, not done yet: to do');
+  assert.ok(st({ date: past, struck: true }).classList.contains('cs-struck'), 'skipped');
+  assert.match(st({ date: past }).title, /Toby — Bins: missed/);
+  // The combined week's chore lines carry it, and a name only wraps between words.
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0, layout: 'big week',
+    rows: [{ label: 'Chores', events: [{ date: today, title: 'x', initial: 'T', series: 1, who: 'Toby', name: 'Supercalifragilistic', done: true }] }] } },
+    { key: 'cs1', size: 'L', span: [8, 6] });
+  const line = el.querySelector('.wk-cline');
+  assert.ok(line.querySelector('.cal-init.cs-done'));
+  assert.ok(!line.classList.contains('wk-cline-2'), 'a word too long for the line: one line and an ellipsis, not a broken word');
+  assert.equal(line.querySelector('.cal-t').textContent, 'Supercalifragilistic', 'no ✓ in the name: the initial has it');
+});

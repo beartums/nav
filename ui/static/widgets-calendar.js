@@ -139,6 +139,32 @@ var CAL_CHIP_MIN_W = 64;    // px of cell: narrower and a title is three letters
 
 var CAL_MAX_INITIALS = 5;   // then "+N": the day's popover has them all
 
+/* --- whether a chore is done, at the size of an initial -----------------------
+ * There may be no room for a ✓ or a word, so the initial itself says it:
+ *   done     filled in the person's colour, with a small green tick
+ *   to do    a hollow ring in the person's colour (today and ahead)
+ *   missed   hollow with a red dashed ring (a day gone by, not done)
+ *   skipped  struck through and faded (choreboard's `struck`)
+ * Said in words on hover too. */
+var CHORE_STATE_WORD = { done: 'done', todo: 'to do', missed: 'missed', struck: 'skipped' };
+
+function choreState(e) {
+  if (e.struck) { return 'struck'; }
+  if (e.done) { return 'done'; }
+  var day = calWhen(e);
+  return day && day < calDay(new Date()) ? 'missed' : 'todo';
+}
+
+/** Mark an initial with its chore's state (class cs-*, --cal-c, a hover word). */
+function choreMark(el, e) {
+  var st = choreState(e);
+  el.classList.add('cs-' + st);
+  el.style.setProperty('--cal-c', calColor(e));
+  var word = CHORE_STATE_WORD[st];
+  if (!el.title) { el.title = (e.who || e.initial || '') + ' — ' + (e.name || e.title || '') + ': ' + word; }
+  return el;
+}
+
 /* Events that name a person (choreboard) are drawn as one chip whose parts
  * appear in priority order as width allows: the person's initial, then the
  * chore's icon, then the person's name, then the chore's name. Widths are px
@@ -180,6 +206,7 @@ function calPersonChip(e, level, withDetail) {
   init.className = 'cal-init';
   init.style.background = calColor(e);
   init.textContent = e.initial || '?';
+  choreMark(init, e);
   line.appendChild(init);
   // After the initial, the definition's "When space is short, show first":
   // the person's name (default) or the chore's icon; then the other; then the
@@ -191,7 +218,7 @@ function calPersonChip(e, level, withDetail) {
   var ic = level >= (nameFirst ? 3 : 2) && e.icon ? div('cal-ic', e.icon) : null;
   if (ic) { line.appendChild(ic); }
   if (who) { line.appendChild(who); }
-  if (level >= 4) { line.appendChild(div('cal-t', (e.done ? '✓ ' : '') + (e.name || e.title || ''))); }
+  if (level >= 4) { line.appendChild(div('cal-t', e.name || e.title || '')); }    // done: the tick is on the initial
   c.appendChild(line);
   if (withDetail && e.detail) { c.appendChild(div('cal-s', e.detail)); }
   return c;
@@ -215,9 +242,10 @@ function calKindDots(evs, day) {
     var row = div('cal-dots cal-inits');
     evs.slice(0, CAL_MAX_INITIALS).forEach(function (e) {
       var b = document.createElement('i');
-      b.className = 'cal-init' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : '');
+      b.className = 'cal-init' + (e.struck ? ' cal-struck' : '');
       b.style.background = calColor(e);
       b.textContent = e.initial || '?';
+      choreMark(b, e);
       row.appendChild(b);
     });
     if (evs.length > CAL_MAX_INITIALS) { row.appendChild(div('cal-more', '+' + (evs.length - CAL_MAX_INITIALS))); }
@@ -896,9 +924,10 @@ function calChoreCompact(el, d, o, clay, room) {
       var ini = div('cal-cinits');
       dv.slice(0, 3).forEach(function (e) {
         var b = document.createElement('i');
-        b.className = 'cal-init' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : '');
+        b.className = 'cal-init' + (e.struck ? ' cal-struck' : '');
         b.style.background = calColor(e);
         b.textContent = e.initial || '?';
+        choreMark(b, e);
         ini.appendChild(b);
       });
       if (dv.length > 3) { ini.appendChild(div('cal-more', '+' + (dv.length - 3))); }
@@ -1715,7 +1744,7 @@ function renderWeek(el, d, o) {
       }
       evs.slice(0, people ? 3 : 4).forEach(function (e) {
         if (people) {
-          var s = div('wk-init' + (e.struck ? ' cal-struck' : '') + (e.done ? ' cal-done' : ''), e.initial);
+          var s = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
           s.style.setProperty('--cal-c', calColor(e));
           cell.appendChild(s);
         } else { cell.appendChild(calDot(e, day)); }
@@ -1862,8 +1891,14 @@ function weekCards(ctx, code, step, covered, redraw, key) {
       var people = x.evs.some(function (e) { return e.initial; });
       if (people && tall) {
         var fit = x.evs.length > left ? Math.max(1, left - 1) : x.evs.length;
-        // Room for two lines a chore: names wrap rather than cut short.
-        var two = x.evs.length * 2 <= left;
+        // Room for two lines a chore: names wrap rather than cut short -- but
+        // only between words: when a day's longest word won't fit the line
+        // (initial and icon off it, ~6.2px a letter), one line and an ellipsis.
+        var textW = colW - 8 - 16 - 17 - 6;
+        var longest = Math.max.apply(null, x.evs.map(function (e) {
+          return Math.max.apply(null, String(e.name || e.title || '').split(/\s+/).map(function (w) { return w.length; }));
+        }));
+        var two = x.evs.length * 2 <= left && longest * 6.2 <= textW;
         x.evs.slice(0, fit).forEach(function (e) {
           var cl = weekChoreLine(e);
           if (two) { cl.classList.add('wk-cline-2'); }
@@ -1895,9 +1930,10 @@ function weekChoreLine(e) {
   init.className = 'cal-init';
   init.style.background = calColor(e);
   init.textContent = e.initial || '?';
+  choreMark(init, e);
   line.appendChild(init);
   if (e.icon) { line.appendChild(div('cal-ic', e.icon)); }
-  line.appendChild(div('cal-t', (e.done ? '✓ ' : '') + (e.name || e.title || '')));
+  line.appendChild(div('cal-t', e.name || e.title || ''));     // done: the tick is on the initial
   c.appendChild(line);
   return c;
 }
@@ -1920,7 +1956,7 @@ function weekMarks(evs, day, n) {
   var people = evs.some(function (e) { return e.initial; });
   evs.slice(0, n).forEach(function (e) {
     if (people) {
-      var s = div('wk-init' + (e.struck ? ' cal-struck' : '') + (e.done ? ' cal-done' : ''), e.initial);
+      var s = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
       s.style.setProperty('--cal-c', calColor(e));
       box.appendChild(s);
     } else { box.appendChild(calDot(e, day)); }
@@ -2056,7 +2092,7 @@ function weekCompact(ctx, code, step, covered, redraw, key) {
     other.forEach(function (e) { if (!seen[e.kind || e.series]) { seen[e.kind || e.series] = 1; line.appendChild(calDot(e, day)); } });
     var room2 = Math.max(0, per - Object.keys(seen).length);
     people.slice(0, room2).forEach(function (e) {
-      var sI = div('wk-init' + (e.struck ? ' cal-struck' : '') + (e.done ? ' cal-done' : ''), e.initial);
+      var sI = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
       sI.style.setProperty('--cal-c', calColor(e));
       line.appendChild(sI);
     });
