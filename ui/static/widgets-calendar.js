@@ -394,6 +394,7 @@ function calMonth(box, byDay, anchor, today, room) {
 var CAL_DAY = null;         // { el, cell, timer }
 
 function calDayClose() {
+  if (typeof calSubClose === 'function') { calSubClose(); }
   if (!CAL_DAY) { return; }
   clearTimeout(CAL_DAY.timer);
   if (CAL_DAY.el && CAL_DAY.el.parentNode) { CAL_DAY.el.parentNode.removeChild(CAL_DAY.el); }
@@ -422,6 +423,7 @@ function calDayOpen(cell, day, evs, today, fill) {
   pop.style.top = Math.min(Math.max(8, r.top - 4), Math.max(8, innerHeight - ph - 8)) + 'px';
   pop.addEventListener('mouseleave', function (ev) {
     var to = ev.relatedTarget;
+    if (to && to.closest && to.closest('.cal-sub-pop')) { return; }      // into its own pop-up
     if (!cell.contains(to)) {
       calDayClose();
       // Opened from inside a widget's own pop-up, and left both: close that too.
@@ -469,6 +471,7 @@ function calDayPeek(cell, day, evs, today, fill) {
 }
 
 document.addEventListener('click', function (ev) {
+  if (ev.target && ev.target.closest && ev.target.closest('.cal-sub-pop')) { return; }   // its own pop-up
   if (CAL_DAY && CAL_DAY.el && !CAL_DAY.el.contains(ev.target)) { calDayClose(); }
 });
 
@@ -2152,66 +2155,134 @@ function weekWxLine(ctx, wx, day, px) {
 }
 
 /** Pop-ups of their own on a day's mark (its events) and its weather. */
+/** A mark's own pop-up: everything about each event -- when, what, what
+ *  kind, cancelled or not -- and its page (Ticketmaster: details, tickets). */
+function weekMarkFill(ctx, day, it, pop) {
+  pop.classList.add('wk-mark-pop');
+  it.marks.forEach(function (x, i) {
+    if (i === 0 || it.marks[i - 1].m !== x.m) {
+      var h = div('wk-pop-h');
+      h.appendChild(weekMarkEl(x.m, 16));
+      h.appendChild(document.createTextNode(' ' + x.m.label));
+      pop.appendChild(h);
+    }
+    var c = calChip(x.e, day, true);
+    c.classList.add('wk-mark-ev');
+    if (x.e.url && /^https:\/\//.test(x.e.url)) {
+      var a = document.createElement('a');
+      a.href = x.e.url; a.target = '_blank'; a.rel = 'noopener';
+      a.className = 'wk-pop-link';
+      a.textContent = 'Tickets \u203a';
+      c.appendChild(a);
+    }
+    pop.appendChild(c);
+  });
+}
+
+/** The weather's own pop-up: the day's line, then (ahead) the weather widget
+ *  itself, full size. */
+function weekWxFill(ctx, day, it, pop) {
+  pop.appendChild(weekWxLine(ctx, it.wx, day, 22));
+  if (day < ctx.today) { pop.appendChild(div('w-sub', 'What the weather was')); return; }
+  var id = ctx.d.weather_def;
+  if (!id || typeof widgetDataUrl !== 'function') { return; }
+  pop.classList.add('wk-wx-pop');
+  var box = div('wk-wx-full');
+  box.textContent = 'Loading\u2026';
+  pop.appendChild(box);
+  fetch(widgetDataUrl(id)).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+    .then(function (payload) {
+      box.textContent = '';
+      if (!payload || payload.error) { box.appendChild(div('w-sub', 'The weather widget did not answer.')); return; }
+      var w = div('wk-wx-widget');
+      box.appendChild(w);
+      renderWidget(w, payload, { key: 'def' + id });        // no size: the full widget
+      // Grown since it was placed: keep it on screen.
+      var r = pop.getBoundingClientRect();
+      if (r.bottom > innerHeight - 8) { pop.style.top = Math.max(8, innerHeight - r.height - 8) + 'px'; }
+      if (r.right > innerWidth - 8) { pop.style.left = Math.max(8, innerWidth - r.width - 8) + 'px'; }
+    });
+}
+
+/** Pop-ups of their own on a day's mark (its events) and its weather. */
 function weekItemPeeks(ctx, day, it, markEl, wxEl) {
   if (markEl && it.marks.length) {
-    // Everything about each event: when, what, what kind, cancelled or not,
-    // and its page (Ticketmaster: details and tickets).
-    calDayPeek(markEl, day, it.marks.map(function (x) { return x.e; }), ctx.today, function (pop) {
-      pop.classList.add('wk-mark-pop');
-      it.marks.forEach(function (x, i) {
-        if (i === 0 || it.marks[i - 1].m !== x.m) {
-          var h = div('wk-pop-h');
-          h.appendChild(weekMarkEl(x.m, 16));
-          h.appendChild(document.createTextNode(' ' + x.m.label));
-          pop.appendChild(h);
-        }
-        var c = calChip(x.e, day, true);
-        c.classList.add('wk-mark-ev');
-        if (x.e.url && /^https:\/\//.test(x.e.url)) {
-          var a = document.createElement('a');
-          a.href = x.e.url; a.target = '_blank'; a.rel = 'noopener';
-          a.className = 'wk-pop-link';
-          a.textContent = 'Tickets \u203a';
-          c.appendChild(a);
-        }
-        pop.appendChild(c);
-      });
-    });
+    calDayPeek(markEl, day, it.marks.map(function (x) { return x.e; }), ctx.today,
+               function (pop) { weekMarkFill(ctx, day, it, pop); });
   }
   if (wxEl && it.wx) {
-    // The day's line, then the weather widget itself, full size.
-    calDayPeek(wxEl, day, [], ctx.today, function (pop) {
-      pop.appendChild(weekWxLine(ctx, it.wx, day, 22));
-      if (day < ctx.today) { pop.appendChild(div('w-sub', 'What the weather was')); return; }
-      var id = ctx.d.weather_def;
-      if (!id || typeof widgetDataUrl !== 'function') { return; }
-      pop.classList.add('wk-wx-pop');
-      var box = div('wk-wx-full');
-      box.textContent = 'Loading\u2026';
-      pop.appendChild(box);
-      fetch(widgetDataUrl(id)).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
-        .then(function (payload) {
-          box.textContent = '';
-          if (!payload || payload.error) { box.appendChild(div('w-sub', 'The weather widget did not answer.')); return; }
-          var w = div('wk-wx-widget');
-          box.appendChild(w);
-          renderWidget(w, payload, { key: 'def' + id });        // no size: the full widget
-          // Grown since it was placed: keep it on screen.
-          var r = pop.getBoundingClientRect();
-          if (r.bottom > innerHeight - 8) { pop.style.top = Math.max(8, innerHeight - r.height - 8) + 'px'; }
-          if (r.right > innerWidth - 8) { pop.style.left = Math.max(8, innerWidth - r.width - 8) + 'px'; }
-        });
-    });
+    calDayPeek(wxEl, day, [], ctx.today, function (pop) { weekWxFill(ctx, day, it, pop); });
   }
+}
+
+/* --- a pop-up from inside the day's pop-up ---------------------------------------
+ * The day's pop-up is the one calendar pop-up open (CAL_DAY); a second level
+ * opens BESIDE it, from the weather or a mark in it, and closes with it. One at
+ * a time; leaving both closes both. */
+var CAL_SUB = null;         // { el, anchor, timer }
+
+function calSubClose() {
+  if (!CAL_SUB) { return; }
+  clearTimeout(CAL_SUB.timer);
+  if (CAL_SUB.el && CAL_SUB.el.parentNode) { CAL_SUB.el.parentNode.removeChild(CAL_SUB.el); }
+  CAL_SUB = null;
+}
+
+function calSubPeek(anchor, fill) {
+  anchor.classList.add('wk-sub-anchor');
+  anchor.tabIndex = 0;
+  function open() {
+    calSubClose();
+    var pop = div('w-peek cal-day-pop cal-sub-pop');
+    pop.setAttribute('role', 'dialog');
+    fill(pop);
+    document.body.appendChild(pop);
+    var parent = CAL_DAY && CAL_DAY.el ? CAL_DAY.el.getBoundingClientRect() : anchor.getBoundingClientRect();
+    var a = anchor.getBoundingClientRect(), pw = pop.offsetWidth || 300, ph = pop.offsetHeight || 160;
+    var left = parent.right + 6 + pw <= innerWidth - 8 ? parent.right + 6 : Math.max(8, parent.left - 6 - pw);
+    pop.style.left = left + 'px';
+    pop.style.top = Math.min(Math.max(8, a.top - 4), Math.max(8, innerHeight - ph - 8)) + 'px';
+    pop.addEventListener('mouseleave', function (ev) {
+      var to = ev.relatedTarget;
+      if (to && (anchor.contains(to) || (CAL_DAY && CAL_DAY.el && CAL_DAY.el.contains(to)))) { calSubClose(); return; }
+      calSubClose();
+      calDayClose();
+    });
+    CAL_SUB = { el: pop, anchor: anchor, timer: null };
+  }
+  anchor.addEventListener('mouseenter', function () {
+    if (CAL_SUB && CAL_SUB.anchor === anchor) { return; }
+    calSubClose();
+    CAL_SUB = { el: null, anchor: anchor, timer: setTimeout(open, 250) };
+  });
+  anchor.addEventListener('mouseleave', function (ev) {
+    if (CAL_SUB && CAL_SUB.el && CAL_SUB.el.contains(ev.relatedTarget)) { return; }
+    calSubClose();
+  });
+  anchor.addEventListener('click', function (ev) { ev.stopPropagation(); if (CAL_SUB && CAL_SUB.el && CAL_SUB.anchor === anchor) { calSubClose(); } else { open(); } });
+  anchor.addEventListener('focus', open);
 }
 
 /** The day's pop-up, as the grid's columns have it. */
 function weekPeek(ctx, cell, day, it) {
   var wx = it.wx;
   calDayPeek(cell, day, weekAll(it), ctx.today, function (pop) {
-    if (wx) { pop.appendChild(weekWxLine(ctx, wx, day)); }
+    // The weather and each mark open their own pop-up beside this one.
+    if (wx) {
+      var wl = weekWxLine(ctx, wx, day);
+      wl.title = 'More about the weather';
+      calSubPeek(wl, function (p) { weekWxFill(ctx, day, it, p); });
+      pop.appendChild(wl);
+    }
     it.marks.forEach(function (x, i) {
-      if (i === 0 || it.marks[i - 1].m !== x.m) { pop.appendChild(div('wk-pop-h', x.m.icon + ' ' + x.m.label)); }
+      if (i === 0 || it.marks[i - 1].m !== x.m) {
+        var h = div('wk-pop-h');
+        h.appendChild(weekMarkEl(x.m, 16));            // the picture, not its address
+        h.appendChild(document.createTextNode(' ' + x.m.label));
+        h.title = 'Everything about ' + x.m.label + ' that day';
+        calSubPeek(h, function (p) { weekMarkFill(ctx, day, it, p); });
+        pop.appendChild(h);
+      }
       pop.appendChild(calChip(x.e, day, true));
     });
     it.rows.forEach(function (x) {
