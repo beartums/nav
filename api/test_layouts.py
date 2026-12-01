@@ -149,6 +149,14 @@ class TextBlocks(unittest.TestCase):
                 layouts.clean_free_groups([{**g, **bad}])
 
 
+class Collapsible(unittest.TestCase):
+    def test_a_frame_or_growing_group_may_be_collapsible(self):
+        base = {"id": "g1", "x": 0, "y": 0, "w": 4, "h": 3, "name": "G"}
+        self.assertTrue(layouts.clean_free_groups([{**base, "kind": "static", "collapsible": True}])[0]["collapsible"])
+        self.assertNotIn("collapsible", layouts.clean_free_groups([{**base, "kind": "static", "collapsible": "yes"}])[0])
+        self.assertNotIn("collapsible", layouts.clean_free_groups([{**base, "kind": "text", "collapsible": True}])[0])
+
+
 class FreeGroupStyle(unittest.TestCase):
     def test_a_group_title_takes_a_text_style_with_a_shadow(self):
         g = {"id": "g1", "kind": "static", "x": 0, "y": 0, "w": 4, "h": 3, "name": "Kitchen",

@@ -5743,3 +5743,50 @@ test('free page: a drag box selects what it touches; dragging one moves them all
   assert.equal(window.FREE_SEL.size, 0);
   assert.equal(doc.getElementById('sel-bar'), null, 'nothing selected: no bar');
 });
+
+test('a collapsible group folds to its title; what is below comes up as far as nothing blocks it', async () => {
+  // Frame g1 (cols 0-7, rows 0-5) is collapsible and folded; sonarr sits in it.
+  // books (cols 7-8) is under g1 AND under the growing group d1 (cols 8-15,
+  // rows 4-5), which stays put: so books stays put too.
+  const apps = placed({ sonarr: { x: 1, y: 2 }, books: { x: 7, y: 7 } });
+  const groups = [{ id: 'g1', name: 'Fold me', kind: 'static', x: 0, y: 0, w: 8, h: 6, collapsible: true },
+                  { id: 'd1', name: 'D', kind: 'dynamic', x: 8, y: 4, w: 8, h: 2 }];
+  const { window, doc } = await boot(USER, null, freeWith(groups, apps), (w) => {
+    w.localStorage.setItem('nav.layout', '7');
+    w.localStorage.setItem('nav.fold.7', JSON.stringify({ g1: 1 }));
+  });
+  await settle(window, () => doc.querySelector('li.fgroup[data-key="g:g1"] .fg-fold'), 'drawn');
+  const g1 = doc.querySelector('li.fgroup[data-key="g:g1"]');
+  assert.ok(g1.classList.contains('fg-folded'));
+  assert.equal(g1.querySelector('.fg-fold').textContent, '▸');
+  const tr = window.titleRows();
+  assert.equal(g1.style.gridRow, `1 / span ${tr}`, 'folded: its title alone');
+  assert.equal(doc.querySelector('[data-key="app:sonarr"]'), null, 'what is in the frame is hidden with it');
+  assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], '8',
+               'books stays: part of it is under the growing group, which stays put');
+  // Open it: everything back where it is stored.
+  click(g1.querySelector('.fg-fold'));
+  await settle(window, () => doc.querySelector('[data-key="app:sonarr"]'), 'open');
+  assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], '8');
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('nav.fold.7')), {}, 'remembered per device');
+  // Folded again with books free of d1: it comes up by all the rows the frame gave back.
+  window.LAYOUT.free_groups = window.LAYOUT.free_groups.filter((g) => g.id !== 'd1');
+  click(doc.querySelector('li.fgroup[data-key="g:g1"] .fg-fold'));
+  await settle(window, () => !doc.querySelector('[data-key="app:sonarr"]'), 'folded');
+  assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], String(7 - (6 - tr) + 1));
+});
+
+test('arranging: a group is made collapsible from its title, and is drawn open', async () => {
+  const groups = [{ id: 'g1', name: 'G', kind: 'static', x: 0, y: 0, w: 8, h: 6 }];
+  const { window, doc, seen } = await boot(USER, null, freeWith(groups, placed({ books: { x: 12, y: 0 } })), (w) => {
+    w.localStorage.setItem('nav.layout', '7');
+    w.localStorage.setItem('nav.fold.7', JSON.stringify({ g1: 1 }));
+  });
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.querySelector('li.fgroup .fg-collapsible'), 'the toggle');
+  click(doc.querySelector('li.fgroup .fg-collapsible'));
+  await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/free-groups'), 'saved');
+  assert.equal(JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/free-groups').pop().body).groups[0].collapsible, true);
+  assert.ok(!doc.querySelector('li.fgroup').classList.contains('fg-folded'), 'arranging: drawn open, where it is stored');
+});
