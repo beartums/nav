@@ -1143,6 +1143,8 @@ class CombinedWeek(Provider):
             "label": config["label"], "week_start": WEEKDAYS.index(config["week_start"]), "warnings": warnings,
             "layout": config.get("layout", "auto"), "peek_layout": config.get("peek_layout", "most detail"),
             "weather": week.weather_days(wx[0]) if wx and wx[0] else {},
+            # Which weather widget: the page pops its full view up from a day.
+            "weather_def": wx[1] if wx and wx[0] and not wx[0].get("error") else None,
             "units": ((wx[0] or {}).get("data") or {}).get("units") if wx else None,
             "marks": [{"label": ref, "icon": config["mark_icon"] or "●", "def": d, "events": week.events_of(p, d)}
                       for p, d, ref in marks if p and not p.get("error")],

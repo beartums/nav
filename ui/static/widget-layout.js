@@ -417,7 +417,10 @@ function showPeek(cell, defId, payload) {
   pop.style.top = top + 'px';
   PEEK = { el: pop, cell: cell, timer: null };
   pop.addEventListener('mouseleave', function (ev) {
-    if (!cell.contains(ev.relatedTarget)) { closePeek(); }
+    // Into a pop-up of its own (a day, a mark, the weather): it stays open.
+    var to = ev.relatedTarget;
+    if (to && to.closest && to.closest('.cal-day-pop')) { return; }
+    if (!cell.contains(to)) { closePeek(); }
   });
 }
 
