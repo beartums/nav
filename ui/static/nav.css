@@ -149,7 +149,7 @@ body.admin-mode #adminbar .tb.on { background:color-mix(in srgb, var(--accent) 2
 .adminpage-foot { display:flex; align-items:center; gap:10px; justify-content:flex-end; margin-top:18px;
   position:sticky; bottom:0; padding:10px 0; background:var(--bg); border-top:1px solid var(--line); }
 .adminpage-foot .note { margin-right:auto; }
-body.admin-page #adminbar, body.admin-page #out, body.admin-page #dashtabs, body.admin-page #groups,
+body.admin-page #adminbar, body.admin-page #out, body.admin-page #dashsel, body.admin-page #groups,
 body.admin-page #side-grip, body.admin-page #widget-palette, body.admin-page header #search { display:none !important; }
 body.admin-mode.admin-page .wrap { margin-left:auto; max-width:1100px; }
 body.edit-mode #editbar { display:flex; }
@@ -1156,13 +1156,10 @@ img.wk-mimg { width:auto; display:inline-block; vertical-align:middle; flex:none
 .wk-compact .wk-day1 { height:16px; flex-direction:row; justify-content:center; gap:3px; align-items:baseline; }
 
 /* --- dashboard tabs --------------------------------------------------- */
-#dashtabs { display:flex; flex-wrap:wrap; gap:4px; margin:-6px 0 16px; border-bottom:1px solid var(--line); }
-#dashtabs[hidden] { display:none; }
-.dtab { border:0; border-bottom:2px solid transparent; border-radius:6px 6px 0 0; background:none;
-        padding:6px 12px; color:var(--muted); }
-.dtab:hover { color:var(--fg); background:var(--line); }
-.dtab.on { color:var(--fg); font-weight:600; border-bottom-color:var(--accent); }
-.dtab-add { font-weight:700; }
+/* Which dashboard (layouts.js buildDashTabs): a dropdown after the name. */
+.dashsel { font:inherit; font-size:14px; max-width:min(240px, 45vw); padding:4px 26px 4px 8px; border-radius:8px;
+           border:1px solid var(--line); background-color:var(--card); color:var(--fg); }
+.dashsel[hidden] { display:none; }
 
 /* --- the free layout: explicit cells (free.js) ----------------------------- */
 ul.ugrid.free { grid-auto-flow:row; }

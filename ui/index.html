@@ -85,6 +85,8 @@
     <header>
       <svg class="mark" id="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#3b6ea5"/><path d="M9 23V9h3.2l7.6 9.1V9H23v14h-3.2L12.2 14v9H9z" fill="white"/></svg>
       <h1>nav</h1>
+      <!-- Which dashboard: the shared one, yours, and New (layouts.js buildDashTabs). -->
+      <select id="dashsel" class="dashsel" aria-label="Dashboard" title="Dashboard" hidden></select>
       <span class="who" id="who"></span>
       <input id="search" type="search" placeholder="Search&hellip;" autocomplete="off"
              aria-label="Search tiles">
@@ -94,8 +96,6 @@
         <ul class="menu-list" id="menu-list" hidden></ul>
       </div>
     </header>
-    <!-- Your dashboards as tabs, and + for another (layouts.js). -->
-    <nav id="dashtabs" aria-label="Dashboards" hidden></nav>
     <div id="out" class="msg">Loading…</div>
     <!-- An admin tab other than Templates: a full page (admin-pages.js). -->
     <section id="adminpage" hidden>

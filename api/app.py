@@ -759,7 +759,7 @@ async def list_layouts(who: str = Depends(whoami)) -> dict[str, Any]:
     """Every template (anyone may view or copy one) and the caller's dashboards."""
     async with pool.connection() as conn:  # type: ignore[union-attr]
         tpls = await (await conn.execute(
-            "SELECT id, name, is_default, updated_at FROM layouts WHERE kind = 'template' "
+            "SELECT id, name, is_default, mode, updated_at FROM layouts WHERE kind = 'template' "
             "ORDER BY is_default DESC, lower(name)")).fetchall()
         dash = await (await conn.execute(
             "SELECT id, name, template_id, mode, updated_at FROM layouts "
@@ -2297,12 +2297,12 @@ async def personal_room(conn: Any, who: str) -> None:
 
 
 async def insert_personal(conn: Any, who: str, wtype: str, title: str,
-                          config: dict[str, Any]) -> int:
+                          config: dict[str, Any], forked_from: int | None = None) -> int:
     await personal_room(conn, who)
     r = await (await conn.execute(
-        "INSERT INTO widget_defs (type, title, config, owner, updated_by) "
-        "VALUES (%s, %s, %s, %s, %s) RETURNING id",
-        (wtype, title, json.dumps(config), who, who))).fetchone()
+        "INSERT INTO widget_defs (type, title, config, owner, updated_by, forked_from) "
+        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+        (wtype, title, json.dumps(config), who, who, forked_from))).fetchone()
     return r["id"]
 
 
@@ -2330,7 +2330,7 @@ async def edit_placed_widget(lid: int, pid: int, body: dict[str, Any], request: 
             if lay["kind"] != "dashboard":
                 raise HTTPException(422, "a template's widgets are edited in the library")
             row = await (await conn.execute(
-                "SELECT p.def_id, d.type, d.owner FROM widget_placements p "
+                "SELECT p.def_id, d.type, d.owner, d.forked_from FROM widget_placements p "
                 "JOIN widget_defs d ON d.id = p.def_id WHERE p.id = %s AND p.layout_id = %s",
                 (pid, lid))).fetchone()
             if row is None or (row["owner"] is not None and row["owner"] != who):
@@ -2345,7 +2345,9 @@ async def edit_placed_widget(lid: int, pid: int, body: dict[str, Any], request: 
                     "UPDATE widget_defs SET title = %s, config = %s, updated_by = %s, "
                     "updated_at = now() WHERE id = %s", (title, json.dumps(config), who, did))
             else:
-                did = await insert_personal(conn, who, wtype, title, config)
+                # Remember the shared widget it came from (a copy of a copy: its origin).
+                origin = row["def_id"] if row["owner"] is None else row["forked_from"]
+                did = await insert_personal(conn, who, wtype, title, config, origin)
                 await conn.execute("UPDATE widget_placements SET def_id = %s WHERE id = %s",
                                    (did, pid))
             await touch(conn, lid, who)
@@ -2415,12 +2417,18 @@ async def unplace_widget(pid: int, _: str = Depends(require_admin)) -> dict[str,
 
 # --- copies: duplicate a layout, or make a template from one --------------------
 
-async def copy_whole(conn: Any, src: dict[str, Any], dst: int, who: str, to_template: bool) -> int:
+async def copy_whole(conn: Any, src: dict[str, Any], dst: int, who: str, to_template: bool,
+                     widgets_mode: str = "leave") -> int:
     """Everything in `src` into the empty layout `dst`: grid, groups, styles,
     background, tiles and placements. Into a TEMPLATE, a tile keeps its layout
-    fields only (what a tile is called is site-wide there) and personal
-    widgets are left out (a template holds library widgets). Returns how many
-    placements were left out."""
+    fields only (what a tile is called is site-wide there), and a template
+    holds library widgets only, so a personal widget placed in `src` goes
+    across by `widgets_mode` (SAVE_WIDGETS):
+      leave    the shared widget it was copied from, if known; else left out
+      update   its changes written into that shared widget (everywhere it is
+               used); one with no origin becomes a new shared widget
+      new      a new shared widget, for this template
+    Returns how many placements were left out."""
     await conn.execute(
         "UPDATE layouts SET mode = %s, free_groups = %s, free_cols = %s, style = %s, group_order = %s, "
         "group_hidden = %s, group_parents = %s, group_style = %s WHERE id = %s",
@@ -2441,10 +2449,35 @@ async def copy_whole(conn: Any, src: dict[str, Any], dst: int, who: str, to_temp
         (dst, who, src["id"]))
     if not to_template:
         return 0
-    r = await (await conn.execute(
-        "SELECT COUNT(*) AS n FROM widget_placements p JOIN widget_defs d ON d.id = p.def_id "
-        "WHERE p.layout_id = %s AND d.owner IS NOT NULL", (src["id"],))).fetchone()
-    return r["n"]
+    personal = await (await conn.execute(
+        "SELECT p.*, d.type, d.title, d.config, d.forked_from, o.id AS origin FROM widget_placements p "
+        "JOIN widget_defs d ON d.id = p.def_id LEFT JOIN widget_defs o ON o.id = d.forked_from AND o.owner IS NULL "
+        "WHERE p.layout_id = %s AND d.owner IS NOT NULL ORDER BY p.id", (src["id"],))).fetchall()
+    skipped = 0
+    for p in personal:
+        if widgets_mode == "leave":
+            target = p["origin"]
+        elif widgets_mode == "update" and p["origin"]:
+            target = p["origin"]
+            await conn.execute(
+                "UPDATE widget_defs SET title = %s, config = %s, updated_by = %s, updated_at = now() WHERE id = %s",
+                (p["title"], json.dumps(p["config"]), who, target))
+        else:
+            r = await (await conn.execute(
+                "INSERT INTO widget_defs (type, title, config, updated_by) VALUES (%s, %s, %s, %s) RETURNING id",
+                (p["type"], p["title"], json.dumps(p["config"]), who))).fetchone()
+            target = r["id"]
+        if target is None:
+            skipped += 1
+            continue
+        await conn.execute(
+            "INSERT INTO widget_placements (layout_id, def_id, category, ord, size, hidden, above_fold, x, y, created_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (dst, target, p["category"], p["ord"], p["size"], p["hidden"], p["above_fold"], p["x"], p["y"], who))
+    return skipped
+
+
+SAVE_WIDGETS = ("leave", "update", "new")
 
 
 async def free_name(conn: Any, kind: str, owner: str | None, want: str) -> str:
@@ -2490,8 +2523,18 @@ async def duplicate_layout(lid: int, body: dict[str, Any], request: Request,
 @app.post("/api/layouts/{lid}/to-template")
 async def layout_to_template(lid: int, body: dict[str, Any], request: Request,
                              who: str = Depends(require_admin)) -> dict[str, Any]:
-    """{name?}: a new template copied from a layout the admin can see (their
-    own dashboard, or another template). Free stays free."""
+    """{name?, target?, widgets?}: save a layout the admin can see (their own
+    dashboard, or another template) to a template -- a NEW one by `name`, or
+    over the template `target` (same kind of layout: free or packed), which
+    keeps its id, its default-ness and the dashboards made from it (they keep
+    what they have), and takes `name` if given. `widgets`: what becomes of
+    personal widgets on it (copy_whole: leave | update | new)."""
+    mode = body.get("widgets") or "leave"
+    if mode not in SAVE_WIDGETS:
+        raise HTTPException(422, f"widgets is one of {list(SAVE_WIDGETS)}")
+    target = body.get("target")
+    if target is not None and (not isinstance(target, int) or isinstance(target, bool)):
+        raise HTTPException(422, "target is a template's id")
     async with pool.connection() as conn:  # type: ignore[union-attr]
         async with conn.transaction():
             src = await viewable_layout(conn, lid, who)
@@ -2499,12 +2542,33 @@ async def layout_to_template(lid: int, body: dict[str, Any], request: Request,
                 want = layouts.clean_name(body.get("name") or src["name"])
             except ValueError as exc:
                 raise bad(exc) from None
-            name = await free_name(conn, "template", None, want)
-            row = await (await conn.execute(
-                "INSERT INTO layouts (kind, owner, name, mode, updated_by) VALUES ('template', NULL, %s, %s, %s) "
-                "RETURNING id", (name, src.get("mode") or "packed", who))).fetchone()
-            skipped = await copy_whole(conn, src, row["id"], who, True)
-    return {"ok": True, "id": row["id"], "name": name, "skipped_widgets": skipped}
+            if target is None:
+                name = await free_name(conn, "template", None, want)
+                row = await (await conn.execute(
+                    "INSERT INTO layouts (kind, owner, name, mode, updated_by) VALUES ('template', NULL, %s, %s, %s) "
+                    "RETURNING id", (name, src.get("mode") or "packed", who))).fetchone()
+                dst = row["id"]
+            else:
+                if target == lid:
+                    raise HTTPException(422, "a template can't be saved over itself")
+                old = await (await conn.execute(
+                    "SELECT id, name, mode FROM layouts WHERE id = %s AND kind = 'template' FOR UPDATE",
+                    (target,))).fetchone()
+                if old is None:
+                    raise HTTPException(404, f"no template {target}")
+                if (old["mode"] or "packed") != (src.get("mode") or "packed"):
+                    raise HTTPException(422, f"“{old['name']}” is a {old['mode'] or 'packed'} layout and this one is "
+                                             f"{src.get('mode') or 'packed'}: save over one of the same kind")
+                name = old["name"]
+                if body.get("name") and want != old["name"]:
+                    name = await free_name(conn, "template", None, want)
+                await conn.execute("DELETE FROM widget_placements WHERE layout_id = %s", (target,))
+                await conn.execute("DELETE FROM layout_tiles WHERE layout_id = %s", (target,))
+                await conn.execute("UPDATE layouts SET name = %s, updated_by = %s, updated_at = now() WHERE id = %s",
+                                   (name, who, target))
+                dst = target
+            skipped = await copy_whole(conn, src, dst, who, True, mode)
+    return {"ok": True, "id": dst, "name": name, "skipped_widgets": skipped, "replaced": target is not None}
 
 
 @app.put("/api/layouts/{lid}/grid")

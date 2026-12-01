@@ -324,6 +324,45 @@ class Layouts(unittest.TestCase):
         self.assertEqual(self.c.put(f"/api/layouts/{self.default()}/placements/{tpid}/widget",
                                     headers=ADMIN, json={"title": "x", "config": {}}).status_code, 422)
 
+    def test_27_save_to_a_template_with_or_without_the_widget_changes(self):
+        dash = self.c.post("/api/layouts", headers=ADMIN,
+                           json={"kind": "dashboard", "name": "Mine", "from_id": self.default()}).json()["id"]
+        pid, = self.sql("SELECT id FROM widget_placements WHERE layout_id = %s AND def_id = 1", dash)[0]
+        r = self.c.put(f"/api/layouts/{dash}/placements/{pid}/widget", headers=ADMIN,
+                       json={"title": "Version, mine", "config": {}})
+        mine = r.json()["def_id"]
+        self.assertEqual(self.sql("SELECT forked_from FROM widget_defs WHERE id = %s", mine), [(1,)],
+                         "the copy remembers the shared widget it came from")
+        save = lambda **b: self.c.post(f"/api/layouts/{dash}/to-template", headers=ADMIN, json=b)
+        # Leave: the template gets the original shared widget.
+        r = save(name="T leave", widgets="leave")
+        self.assertEqual(r.status_code, 200, r.text)
+        t1 = r.json()["id"]
+        self.assertEqual(self.sql("SELECT def_id FROM widget_placements WHERE layout_id = %s", t1), [(1,)])
+        self.assertEqual(self.sql("SELECT title FROM widget_defs WHERE id = 1"), [("Version",)])
+        # Over that template, keeping its id, with the changes written into the shared widget.
+        r = save(target=t1, widgets="update")
+        self.assertEqual((r.status_code, r.json()["id"], r.json()["name"], r.json()["replaced"]), (200, t1, "T leave", True))
+        self.assertEqual(self.sql("SELECT def_id FROM widget_placements WHERE layout_id = %s", t1), [(1,)])
+        self.assertEqual(self.sql("SELECT title FROM widget_defs WHERE id = 1"), [("Version, mine",)])
+        # New: a shared copy for the template; renamed while at it.
+        r = save(target=t1, widgets="new", name="T new")
+        (did,), = self.sql("SELECT def_id FROM widget_placements WHERE layout_id = %s", t1)
+        self.assertNotIn(did, (1, mine))
+        self.assertEqual(self.sql("SELECT owner, title FROM widget_defs WHERE id = %s", did), [(None, "Version, mine")])
+        self.assertEqual(self.sql("SELECT name FROM layouts WHERE id = %s", t1), [("T new",)])
+        # Only over a template of the same kind, never over itself, admins only.
+        free = self.c.post("/api/layouts", headers=ADMIN, json={"kind": "template", "name": "Free T", "mode": "free"}).json()["id"]
+        self.assertEqual(save(target=free).status_code, 422)
+        self.assertEqual(self.c.post(f"/api/layouts/{t1}/to-template", headers=ADMIN, json={"target": t1}).status_code, 422)
+        self.assertEqual(save(widgets="sideways").status_code, 422)
+        self.assertEqual(self.c.post(f"/api/layouts/{dash}/to-template", headers=U, json={}).status_code, 403)
+        # Leave the database as the other tests expect it.
+        with psycopg.connect(DSN, autocommit=True) as c:
+            c.execute("UPDATE widget_defs SET title = 'Version' WHERE id = 1")
+            c.execute("DELETE FROM layouts WHERE id = ANY(%s)", ([t1, free, dash],))
+            c.execute("DELETE FROM widget_defs WHERE id = ANY(%s)", ([did, mine],))
+
     def test_26_widget_hidden_and_above_fold(self):
         d = self.dash
         pid = self.c.get("/api/widgets", headers=U, params={"layout": d}).json()["placements"][0]["id"]

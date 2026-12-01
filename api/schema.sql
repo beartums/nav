@@ -420,3 +420,8 @@ CREATE TABLE IF NOT EXISTS event_log (
     seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (source, day, title)
 );
+
+-- A personal widget made by editing a shared one in place remembers which:
+-- "Save to a template" can then put the changes back into it, or leave the
+-- template on the original. NULL: made from scratch, or before this column.
+ALTER TABLE widget_defs ADD COLUMN IF NOT EXISTS forked_from INTEGER REFERENCES widget_defs(id) ON DELETE SET NULL;
