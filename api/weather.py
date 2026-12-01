@@ -17,6 +17,7 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 HOURS = 24
 DAYS = 7
+PAST_DAYS = 7      # what the weather WAS: the combined week shows past days too
 
 # WMO weather interpretation codes (Open-Meteo's `weather_code`) -> a word and
 # the page's icon key. Grouped coarsely on purpose: the icon set is small.
@@ -37,8 +38,8 @@ WMO = {
 UNITS = {"metric": {"temperature_unit": "celsius", "wind_speed_unit": "kmh"},
          "imperial": {"temperature_unit": "fahrenheit", "wind_speed_unit": "mph",
                       "precipitation_unit": "inch"}}
-UNIT_LABELS = {"metric": {"temp": "°C", "wind": "km/h"},
-               "imperial": {"temp": "°F", "wind": "mph"}}
+UNIT_LABELS = {"metric": {"temp": "°C", "wind": "km/h", "rain": "mm"},
+               "imperial": {"temp": "°F", "wind": "mph", "rain": "in"}}
 
 COORDS = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
@@ -72,12 +73,12 @@ def place(reply: dict[str, Any], asked: str) -> dict[str, Any]:
 
 def forecast_params(lat: float, lon: float, units: str) -> dict[str, Any]:
     return {
-        "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": DAYS,
+        "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": DAYS, "past_days": PAST_DAYS,
         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
                    "weather_code,wind_speed_10m,is_day",
         "hourly": "temperature_2m,precipitation_probability,weather_code,is_day",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
-                 "precipitation_probability_max,sunrise,sunset",
+                 "precipitation_probability_max,precipitation_sum,sunrise,sunset",
         **UNITS[units],
     }
 
@@ -111,10 +112,17 @@ def payload(reply: dict[str, Any], name: str, units: str) -> dict[str, Any]:
     days = [{"date": d, "hi": _num(col(daily, "temperature_2m_max", i)),
              "lo": _num(col(daily, "temperature_2m_min", i)),
              "pop": _num(col(daily, "precipitation_probability_max", i)),
+             "rain": _num(col(daily, "precipitation_sum", i)),
              "sunrise": col(daily, "sunrise", i), "sunset": col(daily, "sunset", i),
              **describe(col(daily, "weather_code", i))}
-            for i, d in enumerate((daily.get("time") or [])[:DAYS])]
+            for i, d in enumerate(daily.get("time") or [])]
+    # The reply starts PAST_DAYS back: those are what the weather was, kept
+    # apart so `daily` still starts today (the widget's reading is days[0]).
+    today = now[:10]
+    past = [x for x in days if today and x["date"] < today]
+    days = [x for x in days if not today or x["date"] >= today][:DAYS]
     return {
+        "past": past,
         "place": name,
         "units": UNIT_LABELS[units],
         "current": {"time": now, "temp": _num(cur.get("temperature_2m")),

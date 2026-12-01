@@ -8,8 +8,13 @@ class Week(unittest.TestCase):
         p = {"data": {"daily": [{"date": "2026-10-18", "hi": 64, "lo": 51, "icon": "clear", "text": "Clear",
                                  "pop": 0, "sunrise": "x"}]}}
         self.assertEqual(week.weather_days(p), {"2026-10-18": {"icon": "clear", "hi": 64, "lo": 51, "text": "Clear",
-                                                               "pop": 0}})
+                                                               "pop": 0, "rain": None}})
         self.assertEqual(week.weather_days(None), {})
+        past = {"data": {"past": [{"date": "2026-10-16", "hi": 60, "lo": 50, "icon": "rain", "text": "Rain", "rain": 4.2}],
+                         "daily": [{"date": "2026-10-18", "hi": 64, "lo": 51, "icon": "clear", "text": "Clear"}]}}
+        got = week.weather_days(past)
+        self.assertEqual(got["2026-10-16"]["rain"], 4.2, "what the weather was, with the rain that fell")
+        self.assertIn("2026-10-18", got)
 
     def test_events_say_which_widget_they_came_from(self):
         p = {"data": {"events": [{"date": "2026-10-19", "title": "Dog", "key": "k1", "can": ["done"]}, "junk"]}}

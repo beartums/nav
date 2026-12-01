@@ -1838,7 +1838,6 @@ function weekRowIcon(r) {
  *  marks' details are on hover. */
 function weekCards(ctx, code, step, covered, redraw, key) {
   var d = ctx.d, today = ctx.today, start = ctx.start, room = ctx.room;
-  var tall = code[1] === 't';
   var head = div('cal-head');
   if (d.label) { head.appendChild(div('w-label', d.label)); }
   var nav = div('cal-nav');
@@ -1872,14 +1871,18 @@ function weekCards(ctx, code, step, covered, redraw, key) {
     var h = div('wk-card-h');
     h.appendChild(div('wk-dow', calParse(day).toLocaleDateString(undefined, { weekday: colW >= 60 ? 'short' : 'narrow' })));
     h.appendChild(div('wk-n', String(calParse(day).getDate())));
+    var mk = null;
     if (it.marks.length) {
-      var mk = weekMarkEl(it.marks[0].m, 14);
+      // Something on at the venue: a bigger, glowing mark, and a band on the card.
+      mk = weekMarkEl(it.marks[0].m, 18);
       mk.classList.add('wk-card-mark');
       h.appendChild(mk);
+      card.classList.add('wk-has-mark');
     }
     card.appendChild(h);
+    var w = null;
     if (it.wx) {
-      var w = div('wk-card-wx');
+      w = div('wk-card-wx');
       if (typeof wxIcon === 'function' && it.wx.icon) { w.appendChild(wxIcon(it.wx.icon, true, 14)); }
       var hl = (it.wx.hi != null ? Math.round(it.wx.hi) : '–') + '/' + (it.wx.lo != null ? Math.round(it.wx.lo) : '–');
       if (showTemps) { w.appendChild(div('wk-t', hl)); } else { w.title = hl; }
@@ -1889,7 +1892,8 @@ function weekCards(ctx, code, step, covered, redraw, key) {
     it.rows.forEach(function (x) {
       if (!x.evs.length) { return; }
       var people = x.evs.some(function (e) { return e.initial; });
-      if (people && tall) {
+      // A line a chore wherever they fit (or all but a "+N" line do).
+      if (people && (left >= x.evs.length || left >= 2)) {
         var fit = x.evs.length > left ? Math.max(1, left - 1) : x.evs.length;
         // Room for two lines a chore: names wrap rather than cut short -- but
         // only between words: when a day's longest word won't fit the line
@@ -1912,6 +1916,7 @@ function weekCards(ctx, code, step, covered, redraw, key) {
       }
     });
     weekPeek(ctx, card, day, it);
+    weekItemPeeks(ctx, day, it, mk, w);
     grid.appendChild(card);
   }
   ctx.el.appendChild(grid);
@@ -2074,6 +2079,7 @@ function weekCompact(ctx, code, step, covered, redraw, key) {
     h.appendChild(div('wk-n', String(calParse(day).getDate())));
     // The mark beside the date where the column has room; else by the weather.
     var markBy = it.marks.length ? weekMarkEl(it.marks[0].m, 12) : null;
+    var markEl = markBy;
     if (markBy && colW >= 44) { h.appendChild(markBy); markBy = null; }
     col.appendChild(h);
     if (it.wx || markBy) {
@@ -2099,6 +2105,7 @@ function weekCompact(ctx, code, step, covered, redraw, key) {
     if (people.length > room2) { line.appendChild(div('wk-more', '+' + (people.length - room2))); }
     col.appendChild(line);
     weekPeek(ctx, col, day, it);
+    weekItemPeeks(ctx, day, it, markEl, col.querySelector('.wk-wx'));
     grid.appendChild(col);
   }
   ctx.el.appendChild(grid);
@@ -2120,18 +2127,46 @@ function weekTodayList(ctx) {
   ctx.el.appendChild(box);
 }
 
+/** A day's weather in words: high / low, and the chance of rain ahead or,
+ *  for a day gone by, the rain that fell. */
+function weekWxText(ctx, wx, day) {
+  var temp = ctx.temp, unit = (ctx.d.units && ctx.d.units.rain) || '';
+  var bits = [wx.text || '', (wx.hi != null ? Math.round(wx.hi) + temp : '') + ' / ' + (wx.lo != null ? Math.round(wx.lo) + temp : '')];
+  if (day < ctx.today) {
+    if (wx.rain != null) { bits.push(wx.rain > 0 ? (Math.round(wx.rain * 10) / 10) + ' ' + unit + ' of rain' : 'no rain'); }
+  } else if (wx.pop) { bits.push(wx.pop + '% rain'); }
+  return bits.filter(Boolean).join(' · ');
+}
+function weekWxLine(ctx, wx, day, px) {
+  var line = div('wk-pop-wx');
+  if (typeof wxIcon === 'function' && wx.icon) { line.appendChild(wxIcon(wx.icon, true, px || 18)); }
+  line.appendChild(document.createTextNode(' ' + weekWxText(ctx, wx, day)));
+  return line;
+}
+
+/** Pop-ups of their own on a day's mark (its events) and its weather. */
+function weekItemPeeks(ctx, day, it, markEl, wxEl) {
+  if (markEl && it.marks.length) {
+    calDayPeek(markEl, day, it.marks.map(function (x) { return x.e; }), ctx.today, function (pop) {
+      it.marks.forEach(function (x, i) {
+        if (i === 0 || it.marks[i - 1].m !== x.m) { pop.appendChild(div('wk-pop-h', x.m.label)); }
+        pop.appendChild(calChip(x.e, day, true));
+      });
+    });
+  }
+  if (wxEl && it.wx) {
+    calDayPeek(wxEl, day, [], ctx.today, function (pop) {
+      pop.appendChild(weekWxLine(ctx, it.wx, day, 22));
+      if (day < ctx.today) { pop.appendChild(div('w-sub', 'What the weather was')); }
+    });
+  }
+}
+
 /** The day's pop-up, as the grid's columns have it. */
 function weekPeek(ctx, cell, day, it) {
-  var temp = ctx.temp, wx = it.wx;
+  var wx = it.wx;
   calDayPeek(cell, day, weekAll(it), ctx.today, function (pop) {
-    if (wx) {
-      var line = div('wk-pop-wx');
-      if (typeof wxIcon === 'function' && wx.icon) { line.appendChild(wxIcon(wx.icon, true, 18)); }
-      line.appendChild(document.createTextNode(' ' + (wx.text || '') + ' · ' +
-        (wx.hi != null ? Math.round(wx.hi) + temp : '') + ' / ' + (wx.lo != null ? Math.round(wx.lo) + temp : '') +
-        (wx.pop ? ' · ' + wx.pop + '% rain' : '')));
-      pop.appendChild(line);
-    }
+    if (wx) { pop.appendChild(weekWxLine(ctx, wx, day)); }
     it.marks.forEach(function (x, i) {
       if (i === 0 || it.marks[i - 1].m !== x.m) { pop.appendChild(div('wk-pop-h', x.m.icon + ' ' + x.m.label)); }
       pop.appendChild(calChip(x.e, day, true));

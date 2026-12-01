@@ -1136,6 +1136,12 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 .wk-card-h .wk-n { font-size:12px; font-weight:600; color:var(--fg); }
 .wk-card.cal-today .wk-card-h .wk-n { background:var(--series-1); color:#fff; border-radius:999px; padding:0 5px; }
 .wk-card-mark { margin-left:auto; }
+/* A day with something on at the venue: a band along the top of its card, and
+   the mark a little bigger with a soft glow, so it reads across the room. */
+.wk-card { --mark-c:#1d9be2; }
+.wk-card.wk-has-mark { box-shadow:inset 0 3px 0 var(--mark-c); }
+.wk-card-mark { filter:drop-shadow(0 0 3px color-mix(in srgb, var(--mark-c) 70%, transparent)); }
+img.wk-card-mark { border-radius:3px; }
 .wk-card-wx { display:flex; align-items:center; gap:3px; font-size:11px; color:var(--fg); }
 .wk-card .cal-pchip { font-size:11px; }
 .wk-cline .cal-ic { flex:none; }

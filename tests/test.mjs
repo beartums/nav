@@ -2541,9 +2541,9 @@ test('combined week: weather, a mark, rows of dots and initials; the day popover
   assert.ok(t.classList.contains('cal-today'));
   assert.equal(t.querySelector('.wk-card-h .wk-card-mark').textContent, '🏟', 'the mark beside the date, not a row');
   assert.equal(t.querySelector('.wk-card-wx .wk-t').textContent, '64/51');
-  const rows = t.querySelectorAll('.wk-row');
-  assert.equal(rows[0].querySelectorAll('.cal-dot').length, 2, 'releases as dots');
-  assert.equal(rows[1].querySelector('.wk-init').textContent, 'T', 'medium height: chores as initials');
+  assert.equal(t.querySelector('.wk-row').querySelectorAll('.cal-dot').length, 2, 'releases as dots');
+  assert.equal(t.querySelector('.wk-cline .cal-init').textContent, 'T', 'room for it: a line per chore');
+  assert.ok(t.classList.contains('wk-has-mark'), 'a day with something on at the venue stands out');
   t.dispatchEvent(new window.Event('focus'));
   const pop = doc.querySelector('.cal-day-pop');
   assert.match(pop.textContent, /Clear · 64°F \/ 51°F · 10% rain/);
@@ -5665,4 +5665,31 @@ test('a chore\'s initial says whether it is done, to do, missed or skipped -- no
   assert.ok(line.querySelector('.cal-init.cs-done'));
   assert.ok(!line.classList.contains('wk-cline-2'), 'a word too long for the line: one line and an ellipsis, not a broken word');
   assert.equal(line.querySelector('.cal-t').textContent, 'Supercalifragilistic', 'no ✓ in the name: the initial has it');
+});
+
+test('the combined week: the mark and the weather each pop up their own details; past days say the rain that fell', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date()), past = window.calAdd(today, -1);
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: window.calParse(past).getDay(),
+    units: { temp: '°F', rain: 'in' }, layout: 'week',
+    weather: { [past]: { icon: 'rain', hi: 50, lo: 40, text: 'Rain', rain: 0.42 }, [today]: { icon: 'clear', hi: 60, lo: 45, text: 'Clear', pop: 20 } },
+    marks: [{ label: 'Barclays Center', icon: '🏟', events: [{ date: today, title: '7:30 PM Nets vs Knicks' }] }],
+    rows: [] } }, { key: 'ip1', size: 'L', span: [12, 4] });
+  const card = [...el.querySelectorAll('.wk-card')].find((c) => c.classList.contains('cal-today'));
+  card.querySelector('.wk-card-mark').dispatchEvent(new window.Event('focus'));
+  let pop = doc.querySelector('.cal-day-pop');
+  assert.match(pop.textContent, /Barclays Center/);
+  assert.match(pop.textContent, /Nets vs Knicks/);
+  assert.doesNotMatch(pop.textContent, /Clear/, 'the mark\'s own pop-up: just its events');
+  window.calDayClose();
+  card.querySelector('.wk-card-wx').dispatchEvent(new window.Event('focus'));
+  pop = doc.querySelector('.cal-day-pop');
+  assert.match(pop.textContent, /Clear · 60°F \/ 45°F · 20% rain/);
+  window.calDayClose();
+  const pastCard = el.querySelector('.wk-card');
+  pastCard.querySelector('.wk-card-wx').dispatchEvent(new window.Event('focus'));
+  assert.match(doc.querySelector('.cal-day-pop').textContent, /Rain · 50°F \/ 40°F · 0\.4 in of rain/, 'what fell, not a chance');
+  window.calDayClose();
 });
