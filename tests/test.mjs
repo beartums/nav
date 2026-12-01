@@ -2504,7 +2504,7 @@ test('calendar strip: one week from Sunday, days with something on filled in the
     events: [{ date: window.calAdd(sunday, 3), title: '7:30 PM Nets vs Knicks', sub: 'Sports', series: 1 },
              { date: window.calAdd(sunday, 3), title: '10 AM Tour', series: 3 },
              { date: window.calAdd(sunday, 4), title: 'Gone', series: 3, struck: true }] } },
-    { key: 'def11', size: 'M', span: [4, 2] });
+    { key: 'def11', size: 'M', span: [8, 3] });
   const days = [...el.querySelectorAll('.cal-sday')];
   assert.equal(days.length, 7);
   assert.equal(days[0].querySelector('.cal-sn').textContent, String(window.calParse(sunday).getDate()), 'starts on Sunday');
@@ -5501,4 +5501,41 @@ test('weather: one row is one line; a small card scales its reading; Layout keep
   const week = doc.createElement('div');
   window.renderWidget(week, wx({ layout: 'week' }), { key: 'w5', size: 'M', span: [6, 3] });
   assert.ok(week.querySelector('.wx-days-strip'), 'Layout: week starts on the week');
+});
+
+test('the venue strip has a layout for each of short / medium / long width by short / medium / tall height', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const sunday = window.calAdd(today, -window.calParse(today).getDay());
+  const data = { label: 'Barclays Center', view: 'week', strip: true, week_start: 0,
+    range: [window.calAdd(sunday, -1), window.calAdd(sunday, 30)], legend: [{ label: 'Basketball', series: 1 }],
+    events: [{ date: window.calAdd(sunday, 3), title: '7:30 PM Nets vs Knicks', sub: 'Sports', series: 1 },
+             { date: window.calAdd(sunday, 3), title: '10 AM Tour', series: 1 },
+             { date: window.calAdd(sunday, 5), title: '8 PM Concert', series: 1 }] };
+  const at = (span) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, { type: 'ticketmaster.venue', shape: 'calendar', data }, { key: 'v' + span.join('x'), span });
+    return el;
+  };
+  // span -> room (jsdom estimates): w = 63c - 38, h = 43r - 34; one row is short.
+  const want = { 'ss': [3, 1], 'ms': [6, 1], 'ls': [12, 1], 'sm': [3, 2], 'mm': [6, 2], 'lm': [12, 2],
+                 'st': [3, 6], 'mt': [6, 6], 'lt': [12, 6] };
+  for (const [lay, span] of Object.entries(want)) {
+    assert.ok(at(span).classList.contains('cal-strip-' + lay), lay + ' at ' + span);
+  }
+  // Short height: the days, arrows round them from medium width, the name too when long.
+  assert.equal(at([3, 1]).querySelector('button'), null, 'short x short: just the days');
+  assert.equal(at([6, 1]).querySelectorAll('.cal-sline > button').length, 2);
+  assert.ok(at([12, 1]).querySelector('.cal-sline > .w-label'));
+  // Medium: a short width keeps the arrows and drops the range.
+  assert.equal(at([3, 2]).querySelector('.cal-month-name'), null, 'no room for the range: arrows only');
+  assert.ok(at([6, 2]).querySelector('.cal-month-name'));
+  assert.match(at([12, 2]).querySelectorAll('.cal-stime')[3].textContent, /^7:30PM \+1$/, 'long: the first time, and how many more');
+  // Tall: a row per day / the week's list / seven columns of events.
+  assert.equal(at([3, 6]).querySelectorAll('.cal-sdrow').length, 7);
+  assert.deepEqual([...at([6, 6]).querySelectorAll('.cal-slist .cal-t')].map((t) => t.textContent),
+                   ['7:30 PM Nets vs Knicks', '10 AM Tour', '8 PM Concert']);
+  assert.equal(at([12, 6]).querySelectorAll('.cal-sweek .cal-col').length, 7);
+  assert.ok(at([12, 6]).querySelector('.cal-head .cal-skey'), 'long: the key in the header');
 });

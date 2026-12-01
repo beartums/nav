@@ -607,10 +607,32 @@ function calPillCell(day, evs, today) {
 
 /** ‹ the span › -- and Today, once stepped away. A step the data does not
  *  cover is disabled, not empty: "nothing then" would be a lie. */
-/** A one-week strip for small widgets (payload `strip: true`): seven days from
- *  the payload's `week_start` (0 Sunday … 6 Saturday; default the locale's),
- *  each a date with a mark when something's on. Hover or focus a marked day
- *  for what and when. ‹ › step a week while the data covers it. */
+/** A one-week strip (payload `strip: true`, the venue widget): seven days
+ *  from the payload's `week_start`, a day FILLED in its events' colour when
+ *  something is on. Laid out from the room it really has, three widths by
+ *  three heights:
+ *
+ *              short (< 260px)        medium               long (520px +)
+ *    short     the days only          ‹ days ›             name  ‹ days ›
+ *    (1 row)   (name on hover)
+ *    medium    name ‹ ›               name ‹ range ›       name ‹ range › key
+ *              days                   days, key if room    days with the time
+ *    tall      name ‹ ›               name ‹ range ›       name ‹ range › key
+ *              a row per day:         days, then the       seven columns of
+ *              day, what's on         week's events        events
+ *
+ *  The range ("1–7 Dec") goes where it fits; a short width keeps just the
+ *  arrows. ‹ › step a week while the data covers it. Hover or focus a day
+ *  for what and when. */
+var STRIP_W = [260, 520];   // px of room: short | medium | long
+var STRIP_H = [44, 120];    // px of room: short | medium | tall
+
+function calStripSize(room, span) {
+  var w = room.w < STRIP_W[0] ? 's' : room.w < STRIP_W[1] ? 'm' : 'l';
+  var h = (span && span[1] <= 1) || room.h < STRIP_H[0] ? 's' : room.h < STRIP_H[1] ? 'm' : 't';
+  return { w: w, h: h };
+}
+
 function calStrip(el, d, o) {
   var key = o.key || 'preview';
   var today = calDay(new Date());
@@ -624,55 +646,152 @@ function calStrip(el, d, o) {
     if (day) { (byDay[day] = byDay[day] || []).push(e); }
   });
   function redraw() { el.innerHTML = ''; calStrip(el, d, o); }
+  var room = cellRoom(o, { S: [4, 2], M: [4, 4], L: [8, 4], XL: [12, 8], W: [24, 2] }, el);
+  var sz = calStripSize(room, o.span);
   el.classList.add('cal-strip-w');
-  // One row high: just the seven days, filled; the name and the key move to
-  // the hover title, and stepping weeks is the full view's job.
-  var thin = !!(o.span && o.span[1] <= 1);
+  ['ss', 'sm', 'st', 'ms', 'mm', 'mt', 'ls', 'lm', 'lt'].forEach(function (c) { el.classList.remove('cal-strip-' + c); });
+  el.classList.add('cal-strip-' + sz.w + sz.h);
+  var thin = sz.h === 's';
   el.classList.toggle('cal-strip-thin', thin);
-  if (thin && d.label) {
-    el.title = d.label + (Array.isArray(d.legend) && d.legend.length
-      ? ' — ' + d.legend.map(function (l) { return l.label; }).join(', ') : '');
-  }
-  var head = div('cal-head');
-  if (d.label) { head.appendChild(div('w-label', d.label)); }
-  var nav = div('cal-nav');
-  [['‹', 'Previous week', -1], ['›', 'Next week', 1]].forEach(function (x, i) {
+  var keyText = Array.isArray(d.legend) && d.legend.length ? d.legend.map(function (l) { return l.label; }).join(', ') : '';
+  el.title = thin && d.label ? d.label + (keyText ? ' — ' + keyText : '') : '';
+  var rangeName = calSpanName('week', [start, calAdd(start, 6)], today);
+
+  function arrow(text, label, n) {
     var b = document.createElement('button');
     b.type = 'button';
-    b.textContent = x[0];
-    b.title = x[1];
-    b.setAttribute('aria-label', x[1]);
-    var s2 = calAdd(start, 7 * x[2]);
+    b.textContent = text;
+    b.title = label + ' (' + calSpanName('week', [calAdd(start, 7 * n), calAdd(start, 7 * n + 6)], today) + ')';
+    b.setAttribute('aria-label', label);
+    var s2 = calAdd(start, 7 * n);
     b.disabled = !calCovered(d, [s2, calAdd(s2, 6)], today);
     b.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
-    b.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); CAL_STEP[key] = step + x[2]; redraw(); });
-    if (i === 1) { nav.appendChild(div('cal-month-name', calSpanName('week', [start, calAdd(start, 6)], today))); }
-    nav.appendChild(b);
-  });
-  head.appendChild(nav);
-  if (!thin) { el.appendChild(head); }
-  var row = div('cal-strip');
-  for (var i = 0; i < 7; i++) {
-    // On or off: a day with something on is FILLED in its kind's colour (two
-    // kinds: split diagonally), not dotted -- the question is "is there
-    // something", and a filled day answers it across the room. Cancelled
-    // events don't light a day; they still show in its popover.
-    var day = calAdd(start, i);
-    row.appendChild(calPillCell(day, byDay[day] || [], today));
+    b.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); CAL_STEP[key] = step + n; redraw(); });
+    return b;
   }
-  el.appendChild(row);
-  // The key: the payload's kinds (only those on in some week it covers).
-  if (!thin && Array.isArray(d.legend) && d.legend.length) {
-    var keyRow = div('cal-skey');
+  /** ‹ (range) › -- the range only where the width has room for it. */
+  function nav(withRange) {
+    var n = div('cal-nav');
+    n.appendChild(arrow('‹', 'Previous week', -1));
+    if (withRange) { n.appendChild(div('cal-month-name', rangeName)); }
+    n.appendChild(arrow('›', 'Next week', 1));
+    if (step !== 0) {
+      var t = document.createElement('button');
+      t.type = 'button'; t.textContent = sz.w === 's' ? '•' : 'Today'; t.title = 'Back to this week';
+      t.setAttribute('aria-label', 'Back to this week');
+      t.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
+      t.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); CAL_STEP[key] = 0; redraw(); });
+      n.appendChild(t);
+    }
+    return n;
+  }
+  function keyRow() {
+    if (!keyText) { return null; }
+    var k = div('cal-skey');
     d.legend.forEach(function (l) {
-      var s = document.createElement('span');
+      var sp = document.createElement('span');
       var sw = document.createElement('i');
       sw.style.background = calColor({ series: l.series });
-      s.appendChild(sw);
-      s.appendChild(document.createTextNode(l.label));
-      keyRow.appendChild(s);
+      sp.appendChild(sw);
+      sp.appendChild(document.createTextNode(l.label));
+      k.appendChild(sp);
     });
-    el.appendChild(keyRow);
+    return k;
+  }
+  /** The seven pills; `times`: the first event's time under the date (wide). */
+  function pills(times) {
+    var row = div('cal-strip');
+    for (var i = 0; i < 7; i++) {
+      var day = calAdd(start, i), evs = byDay[day] || [];
+      var cell = calPillCell(day, evs, today);
+      if (times) {
+        var live = evs.filter(function (e) { return !e.struck; });
+        var t = live.length ? (/^(\d{1,2}(:\d\d)? [AP]M)/.exec(live[0].title) || [])[1] || '•' : '';
+        cell.appendChild(div('cal-stime', t ? t.replace(':00', '').replace(' ', '') + (live.length > 1 ? ' +' + (live.length - 1) : '') : ''));
+      }
+      row.appendChild(cell);
+    }
+    return row;
+  }
+  function head(withRange, withKey) {
+    var h = div('cal-head');
+    if (d.label) { h.appendChild(div('w-label', d.label)); }
+    h.appendChild(nav(withRange));
+    if (withKey) { var k = keyRow(); if (k) { k.classList.add('cal-skey-inline'); h.appendChild(k); } }
+    return h;
+  }
+
+  if (sz.h === 's') {
+    // One line: the days, with the arrows round them where the width allows.
+    if (sz.w === 's') { el.appendChild(pills(false)); }
+    else {
+      var line = div('cal-sline');
+      if (sz.w === 'l' && d.label) { line.appendChild(div('w-label', d.label)); }
+      line.appendChild(arrow('‹', 'Previous week', -1));
+      line.appendChild(pills(false));
+      line.appendChild(arrow('›', 'Next week', 1));
+      el.appendChild(line);
+    }
+  } else if (sz.h === 'm') {
+    el.appendChild(head(sz.w !== 's', sz.w === 'l'));
+    el.appendChild(pills(sz.w === 'l'));
+    if (sz.w === 'm' && room.h >= 90) { var km = keyRow(); if (km) { el.appendChild(km); } }
+  } else if (sz.w === 's') {
+    // Tall and narrow: a row per day -- the day, then what's on.
+    el.appendChild(head(false, false));
+    var list = div('cal-sdays');
+    var per = Math.max(1, Math.floor((room.h - 28) / 7 / 16));       // lines a day can take
+    for (var i = 0; i < 7; i++) {
+      var day = calAdd(start, i), evs = byDay[day] || [];
+      var r = div('cal-sdrow' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : ''));
+      r.appendChild(div('cal-sdname', calParse(day).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + calParse(day).getDate()));
+      var what = div('cal-sdwhat');
+      evs.slice(0, per).forEach(function (e) { what.appendChild(calChip(e, day, false)); });
+      if (evs.length > per) { what.appendChild(div('cal-more', '+' + (evs.length - per))); }
+      r.appendChild(what);
+      if (evs.length) { calDayPeek(r, day, evs, today); }
+      list.appendChild(r);
+    }
+    el.appendChild(list);
+  } else if (sz.w === 'm') {
+    // Tall: the days, then the week's events as a list, as many as fit.
+    el.appendChild(head(true, false));
+    el.appendChild(pills(false));
+    var evs7 = [];
+    for (var j = 0; j < 7; j++) {
+      var dj = calAdd(start, j);
+      (byDay[dj] || []).forEach(function (e) { evs7.push({ day: dj, e: e }); });
+    }
+    var room2 = room.h - 24 - 40 - (keyText ? 18 : 0);
+    var fit = Math.max(0, Math.floor(room2 / 19));
+    var ul = div('cal-slist');
+    evs7.slice(0, evs7.length > fit ? Math.max(0, fit - 1) : fit).forEach(function (x) {
+      var li = div('cal-slrow' + (x.day < today ? ' cal-past' : ''));
+      li.appendChild(div('cal-sldate', calParse(x.day).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + calParse(x.day).getDate()));
+      li.appendChild(calChip(x.e, x.day, false));
+      ul.appendChild(li);
+    });
+    if (evs7.length > fit && fit > 0) { ul.appendChild(div('cal-more', '+' + (evs7.length - fit + 1) + ' more this week')); }
+    if (!evs7.length) { ul.appendChild(div('w-sub', 'Nothing on this week.')); }
+    el.appendChild(ul);
+    var kt = keyRow();
+    if (kt) { el.appendChild(kt); }
+  } else {
+    // Tall and long: seven columns of events.
+    el.appendChild(head(true, true));
+    var grid = div('cal-week cal-sweek');
+    var lines = Math.max(1, Math.floor((room.h - 24 - 18) / 34));     // a chip: two lines of title
+    for (var k = 0; k < 7; k++) {
+      var dk = calAdd(start, k), ek = byDay[dk] || [];
+      var col = div('cal-col' + (dk === today ? ' cal-today' : '') + (dk < today ? ' cal-past' : ''));
+      col.appendChild(div('cal-h', calName(dk, today, false)));
+      var fitK = ek.length > lines ? lines - 1 : ek.length;
+      ek.slice(0, fitK).forEach(function (e) { col.appendChild(calChip(e, dk, false)); });
+      if (ek.length > fitK) { col.appendChild(div('cal-more', '+' + (ek.length - fitK))); }
+      if (ek.length) { calDayPeek(col, dk, ek, today); }
+      grid.appendChild(col);
+    }
+    el.appendChild(grid);
   }
   if (d.warnings && d.warnings.length) { el.appendChild(div('w-sub cal-warn', '⚠ ' + d.warnings.join(' · '))); }
 }
