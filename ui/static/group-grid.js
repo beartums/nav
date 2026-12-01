@@ -384,7 +384,7 @@ function onScreenOrder(cat, items) {
 function placeInGroup(cat, moved, before) {
   if (moved === 'new') {
     // "New widget" dropped here: design it, then place what was saved here.
-    widgetDesigner(null, null, { onCreate: function (defId) { placeInGroup(cat, 'def:' + defId, before); } });
+    widgetDesigner(null, null, { type: takeNewType(), onCreate: function (defId) { placeInGroup(cat, 'def:' + defId, before); } });
     return;
   }
   if (moved.indexOf('def:') === 0) {

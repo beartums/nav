@@ -25,16 +25,23 @@ function colourMix(c, pct, surface) {
   return v ? 'color-mix(in srgb, ' + v + ' ' + pct + '%, var(' + surface + '))' : null;
 }
 
-/** Paint a {c, img} background onto an element. `scrim`: how much of the
- *  surface lies over an image (0-1), so what sits on it stays readable. */
+/** Paint a {c, img, pos?, zoom?, fit?} background onto an element. `scrim`:
+ *  how much of the surface lies over an image (0-1), so what sits on it stays
+ *  readable. Where the picture sits: photo.js. */
 function paintBg(el, bg, pct, surface, scrim) {
   el.style.background = '';
+  var zoomed = !!(bg && bg.img && bg.zoom && bg.zoom !== 100);
+  if (typeof photoWatch === 'function') {
+    photoWatch(el, function () { paintBg(el, bg, pct, surface, scrim); }, zoomed);
+  }
   if (!bg) { return; }
   var base = colourMix(bg.c, pct, surface) || '';
   if (bg.img && imageUrlOk(bg.img)) {
     var veil = 'color-mix(in srgb, var(' + surface + ') ' + Math.round(scrim * 100) + '%, transparent)';
-    el.style.background = 'linear-gradient(' + veil + ', ' + veil + '), url("' + bg.img.replace(/"/g, '%22') +
-                          '") center / cover no-repeat' + (base ? ', ' + base : '');
+    var layer = typeof photoLayer === 'function'
+      ? photoLayer(bg, el, function () { if (el._repaint) { el._repaint(); } })
+      : 'url("' + bg.img.replace(/"/g, '%22') + '") center / cover no-repeat';
+    el.style.background = 'linear-gradient(' + veil + ', ' + veil + '), ' + layer + (base ? ', ' + base : '');
   } else if (base) {
     el.style.background = base;
   }
@@ -70,9 +77,12 @@ function shrinkImage(file) {
 
 /** Upload a picture; resolves to its URL (api/images/<sha>). */
 function uploadImage(file) {
-  return shrinkImage(file).then(function (blob) {
-    return fetch('api/images', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
-  }).then(function (r) {
+  return shrinkImage(file).then(uploadBlob);
+}
+
+/** Send an encoded picture as it is (a crop is already small). */
+function uploadBlob(blob) {
+  return fetch('api/images', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob }).then(function (r) {
     return r.json().catch(function () { return {}; }).then(function (b) {
       if (!r.ok) { throw new Error((b && typeof b.detail === 'string' && b.detail) || 'upload failed: ' + r.status); }
       return b.url;
@@ -81,11 +91,16 @@ function uploadImage(file) {
 }
 
 /** The page's own background, from the layout on screen. */
-function applyPageBg() {
-  var bg = LAYOUT && LAYOUT.style && LAYOUT.style.bg;
+function applyPageBg(over) {
+  var bg = over !== undefined ? over : LAYOUT && LAYOUT.style && LAYOUT.style.bg;
   paintBg(document.body, bg || null, 14, '--bg', 0.55);
   if (bg && bg.img) { document.body.style.backgroundAttachment = 'fixed'; }
 }
+// The page's box is the window: a zoomed picture is sized again with it.
+window.addEventListener('resize', function () {
+  var bg = LAYOUT && LAYOUT.style && LAYOUT.style.bg;
+  if (bg && bg.img && bg.zoom && bg.zoom !== 100) { applyPageBg(); }
+});
 
 function savePageBg(bg) {
   LAYOUT.style = bg ? { bg: bg } : {};
@@ -96,7 +111,11 @@ function savePageBg(bg) {
 
 /** A small picker by `anchor`: none, the theme colours, a custom one, and
  *  (opts.image) an image URL. Calls onPick(bg) with {c?, img?} or null as
- *  you choose -- each click is a choice; there is no Save. */
+ *  you choose -- each click is a choice; there is no Save.
+ *  opts.place: the picture can be moved, zoomed and fitted in its space
+ *  (photo.js); opts.box() gives that space's [w, h], opts.live(bg) draws a
+ *  change while it is still moving (onPick saves when it settles). Your
+ *  uploads can be cropped and resized into new ones (✂). */
 function bgPicker(anchor, cur, opts, onPick) {
   closeBgPicker();
   cur = cur || {};
@@ -117,7 +136,8 @@ function bgPicker(anchor, cur, opts, onPick) {
     Array.prototype.forEach.call(row.children, function (b) { b.classList.toggle('on', (b.dataset.c || '') === (c || '')); });
     onPick(cur.c || cur.img ? cur : null);
   }
-  [''].concat(BG_COLOURS).forEach(function (c) {
+  // opts.colours === false: a picture only (a shape's photo).
+  (opts.colours === false ? [] : [''].concat(BG_COLOURS)).forEach(function (c) {
     var b = document.createElement('button');
     b.type = 'button';
     b.className = 'bg-sw' + ((cur.c || '') === c ? ' on' : '');
@@ -135,7 +155,7 @@ function bgPicker(anchor, cur, opts, onPick) {
   custom.value = /^#/.test(cur.c || '') ? cur.c : '#888888';
   custom.addEventListener('change', function () { pick(custom.value.toLowerCase()); });
   row.appendChild(custom);
-  box.appendChild(row);
+  if (opts.colours !== false) { box.appendChild(row); }
   if (opts.image) {
     var lab = document.createElement('label');
     lab.className = 'bg-img';
@@ -145,9 +165,45 @@ function bgPicker(anchor, cur, opts, onPick) {
     url.placeholder = 'https://…';
     url.value = cur.img || '';
     function setImg(v) {
+      var changed = (cur.img || '') !== (v || '');
       cur = Object.assign({}, cur, { img: v || undefined });
       if (!cur.img) { delete cur.img; }
+      // A new picture starts centred: the old one's placement was for it.
+      if (changed) { delete cur.pos; delete cur.zoom; delete cur.fit; }
       onPick(cur.c || cur.img ? cur : null);
+      showPlacer();
+    }
+    function aspect() {
+      var b = opts.box ? opts.box() : null;
+      return b && b[0] && b[1] ? b[0] / b[1] : null;
+    }
+    // Where the picture sits: a preview of its space to drag it in.
+    var placeHead = document.createElement('div');
+    placeHead.className = 'bg-picker-h';
+    var placeBox = document.createElement('div');
+    placeBox.className = 'bg-place';
+    function showPlacer() {
+      placeBox.innerHTML = '';
+      placeHead.textContent = '';
+      if (!opts.place || !cur.img || !imageUrlOk(cur.img) || typeof photoPlacer !== 'function') { return; }
+      placeHead.textContent = 'Position';
+      var pl = photoPlacer(cur, aspect(), function (p) {
+        cur = Object.assign({}, cur, { pos: p.pos, zoom: p.zoom, fit: p.fit });
+        Object.keys(cur).forEach(function (k) { if (cur[k] === undefined) { delete cur[k]; } });
+        if (opts.live) { opts.live(cur); }
+      }, function () { onPick(cur); });
+      placeBox.appendChild(pl.el);
+      var crop = document.createElement('button');
+      crop.type = 'button';
+      crop.className = 'bg-crop';
+      crop.textContent = '✂ Crop / size…';
+      crop.title = 'Make a cropped or smaller copy of this picture (the original is kept)';
+      crop.addEventListener('click', function () { cropThen(cur.img); });
+      placeBox.appendChild(crop);
+    }
+    function cropThen(u) {
+      if (typeof cropDialog !== 'function') { return; }
+      cropDialog(u, aspect(), function (nu) { url.value = nu; setImg(nu); loadMine(); });
     }
     var up = document.createElement('button');
     up.type = 'button';
@@ -201,6 +257,13 @@ function bgPicker(anchor, cur, opts, onPick) {
             use.title = 'Use this' + (im.used ? ' (in use in ' + im.used + ' place' + (im.used === 1 ? '' : 's') + ')' : '');
             use.style.backgroundImage = 'url("' + im.url + '")';
             use.addEventListener('click', function () { url.value = im.url; setImg(im.url); loadMine(); });
+            var cut = document.createElement('button');
+            cut.type = 'button';
+            cut.className = 'bg-thumb-crop';
+            cut.textContent = '✂';
+            cut.title = 'Crop or resize into a new picture';
+            cut.addEventListener('click', function () { cropThen(im.url); });
+            cell.appendChild(cut);
             var del = document.createElement('button');
             del.type = 'button';
             del.className = 'bg-thumb-del';
@@ -225,6 +288,9 @@ function bgPicker(anchor, cur, opts, onPick) {
     });
     lab.appendChild(url);
     box.appendChild(lab);
+    box.appendChild(placeHead);
+    box.appendChild(placeBox);
+    showPlacer();
   }
   document.body.appendChild(box);
   var r = anchor.getBoundingClientRect();
@@ -246,7 +312,11 @@ function closeBgPicker() {
 (function () {
   Array.prototype.forEach.call(document.querySelectorAll('.page-bg-btn'), function (b) {
     b.addEventListener('click', function () {
-      bgPicker(b, LAYOUT && LAYOUT.style && LAYOUT.style.bg, { image: true, title: 'Page background' }, savePageBg);
+      bgPicker(b, LAYOUT && LAYOUT.style && LAYOUT.style.bg, {
+        image: true, place: true, title: 'Page background',
+        box: function () { return [window.innerWidth, window.innerHeight]; },
+        live: function (bg) { applyPageBg(bg); }
+      }, savePageBg);
     });
   });
 })();

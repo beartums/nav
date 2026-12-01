@@ -61,6 +61,13 @@ function timeFmt(tz, d, seconds) {
   return new Intl.DateTimeFormat(undefined, o);
 }
 
+/** The date in two short lines: ["Tue", "1 Dec"]. */
+function clockDateLines(now, tz) {
+  var wd = new Intl.DateTimeFormat(undefined, { timeZone: tz || undefined, weekday: 'short' }).format(now);
+  var dm = new Intl.DateTimeFormat(undefined, { timeZone: tz || undefined, day: 'numeric', month: 'short' }).format(now);
+  return [wd, dm];
+}
+
 function dateFmt(tz) {
   return new Intl.DateTimeFormat(undefined, { timeZone: tz || undefined, weekday: 'short',
                                               day: 'numeric', month: 'short' });
@@ -96,12 +103,27 @@ function clockFace(px, seconds) {
 var CLOCK_SPANS = { XS: [2, 2], S: [4, 2], M: [4, 4], L: [8, 4] };
 function cellRoom(opts, fallback, el) {
   var sp = opts.span || (opts.size && fallback[opts.size]);
+  // On the page, laid out: what the widget really has, inside its padding.
+  // The estimate below rounds a fine grid's cells to whole 24-column ones,
+  // which can be half a row out -- enough to stack a date that doesn't fit.
+  var real = sp && el ? measuredRoom(el) : null;
+  if (real) { return real; }
   // The hover view: its own width when it is laid out already (it is), so a
   // row of faces is planned for the panel it is in, not a guess.
   if (!sp) { return { w: el && el.clientWidth > 60 ? el.clientWidth - 28 : 492, h: 320 }; }
   // One row (a .thin cell) has almost no padding: the line is the room.
   if (sp[1] === 1) { return { w: sp[0] * 63 - 10 - 16, h: 27 }; }
   return { w: sp[0] * 63 - 10 - 28, h: sp[1] * 43 - 10 - 24 };
+}
+
+/** The content box of a widget on screen, or null when it isn't laid out
+ *  (not on the page yet, or a test's DOM). */
+function measuredRoom(el) {
+  if (!el.isConnected || el.clientWidth < 30 || el.clientHeight < 16 || !window.getComputedStyle) { return null; }
+  var cs = getComputedStyle(el);
+  var px = function (v) { return parseFloat(v) || 0; };
+  return { w: el.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight),
+           h: el.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom) };
 }
 
 var C_LINE = 16;                   // one caption line (label, time or date)
@@ -166,6 +188,32 @@ function digitalLayout(n, room, wantDate) {
   return { k: n, cols: Math.min(most, n), date: !!wantDate, stack: stack };
 }
 
+/** One clock with its date: under the time, or beside it (left or right) in
+ *  two short lines -- weekday over day and month -- sized with the time.
+ *  Returns {side, left, timePx, datePx}: the arrangement that lets the time
+ *  be biggest (auto), or the one asked for when it fits; side: false and no
+ *  datePx means the date doesn't fit at all. */
+function singleClockPlan(room, sample, dateLines, labelH, pos) {
+  var len = sample.length;
+  var dateLen = Math.max.apply(null, dateLines.map(function (s) { return s.length; }).concat([0]));
+  var avail = room.h - labelH;
+  // Under: the time takes what one date line leaves.
+  var under = Math.min(Math.floor((avail - C_LINE) / 1.2), fitTime(sample, room.w, 120));
+  // Beside: the time T and the date at 0.42T, in two lines that fit T's height.
+  // Width: time ~0.6em a character, the date ~0.55em, a gap of 0.3T.
+  var perT = len * 0.6 + 0.3 + dateLen * 0.55 * 0.42;
+  var side = Math.max(0, Math.min(Math.floor(room.w / perT), Math.floor(avail / 1.2), 120));
+  var datePx = Math.max(9, Math.min(28, Math.round(side * 0.42)));
+  var sideOk = side >= 16 && datePx * 2.1 <= avail;   // two lines at line-height 1.05
+  var underOk = under >= 16;
+  var wantSide = pos === 'right' || pos === 'left' ? sideOk || !underOk
+               : pos === 'below' ? !underOk && sideOk
+               : sideOk && (!underOk || side > under);
+  if (wantSide && sideOk) { return { side: true, left: pos === 'left', timePx: side, datePx: datePx }; }
+  if (underOk) { return { side: false, timePx: under }; }
+  return null;
+}
+
 /** The font size at which a time's text fits a width (digits ~0.6em). */
 function fitTime(text, w, max) {
   return Math.max(12, Math.min(max, Math.floor(w / (text.length * 0.6))));
@@ -181,7 +229,7 @@ function renderClock(el, d, opts) {
   var showSec = d.seconds && !tiny;
   var hasLabels = d.zones.some(function (z) { return z.label; });
 
-  var lay, zones, showDate, showOffset, showTime, showLabel, timePx = null;
+  var lay, zones, showDate, showOffset, showTime, showLabel, timePx = null, sidePlan = null;
   if (analog) {
     var want = (hasLabels ? 1 : 0) + 1 + (d.date ? 1 : 0);
     lay = tiny ? { k: 1, rows: 1, perRow: 1, face: Math.floor(Math.min(room.w, room.h)), lines: 0 }
@@ -202,18 +250,31 @@ function renderClock(el, d, opts) {
   } else {
     zones = d.zones.slice(0, 1);
     showLabel = hasLabels && !tiny && room.h >= 34;
-    showDate = d.date && !tiny && room.h >= 70;
-    showOffset = showDate;
     showTime = true;
-    // One clock: the time takes the room left by its caption lines.
-    var lines = (showLabel ? 1 : 0) + (showDate ? 1 : 0);
     var sample = timeFmt(zones[0].tz, d, showSec).format(new Date());
-    timePx = Math.max(16, Math.min(Math.floor((room.h - lines * C_LINE) / 1.2), fitTime(sample, room.w, 120)));
+    showDate = false;
+    if (d.date) {
+      // The date goes under the time or beside it, whichever lets the time be
+      // biggest (or where the widget's "Date goes" says, when it fits).
+      var plan = singleClockPlan(room, sample, clockDateLines(new Date(), zones[0].tz),
+                                 showLabel ? C_LINE : 0, d.date_pos || 'auto');
+      if (plan) {
+        showDate = true;
+        timePx = plan.timePx;
+        if (plan.side) { sidePlan = plan; }
+      }
+    }
+    showOffset = showDate;
+    if (!showDate) {
+      // One clock: the time takes the room left by its caption line.
+      timePx = Math.max(16, Math.min(Math.floor((room.h - (showLabel ? C_LINE : 0)) / 1.2), fitTime(sample, room.w, 120)));
+    }
   }
   // The day period goes where there is no room for it: the hover view has it.
   var dropPeriod = tiny || (!analog && multi && !showDate && room.w < 260);
 
   var wrap = div('c-wrap ' + (analog ? 'c-analog' : 'c-digital') + (zones.length > 1 ? ' c-multi' : '') +
+                 (sidePlan ? ' c-side' + (sidePlan.left ? ' c-date-left' : ' c-date-right') : '') +
                  (!analog && lay && !lay.date ? ' c-oneline' : '') + (!analog && lay && lay.stack ? ' c-stack' : ''));
   if (analog && zones.length > 1) {
     wrap.style.gridTemplateColumns = 'repeat(' + lay.perRow + ', minmax(0, 1fr))';
@@ -233,10 +294,23 @@ function renderClock(el, d, opts) {
     if (z.label && showLabel) { cap.appendChild(div('c-label', z.label)); }
     var tm = div(analog ? 'c-time-sm' : 'c-time');
     if (timePx) { tm.style.fontSize = timePx + 'px'; }
-    if (showTime) { cap.appendChild(tm); }
-    // Date and the offset from the viewer's own time share ONE line.
-    var meta = showDate || showOffset ? div('c-date') : null;
-    if (meta) { cap.appendChild(meta); }
+    var meta = null, sideDate = null;
+    if (sidePlan) {
+      // Beside the time: weekday over day-and-month, as tall as the time.
+      var row = div('c-row');
+      row.appendChild(tm);
+      sideDate = div('c-dside');
+      sideDate.style.fontSize = sidePlan.datePx + 'px';
+      sideDate.appendChild(div('c-d1'));
+      sideDate.appendChild(div('c-d2'));
+      row.appendChild(sideDate);
+      cap.appendChild(row);
+    } else {
+      if (showTime) { cap.appendChild(tm); }
+      // Date and the offset from the viewer's own time share ONE line.
+      meta = showDate || showOffset ? div('c-date') : null;
+      if (meta) { cap.appendChild(meta); }
+    }
     if (cap.childNodes.length) { it.appendChild(cap); }
     wrap.appendChild(it);
     var last = '';
@@ -250,6 +324,11 @@ function renderClock(el, d, opts) {
       if (meta) {
         var o = showOffset ? zoneOffset(now, z.tz) : '';
         meta.textContent = [showDate ? df.format(now) : '', o].filter(Boolean).join(' · ');
+      }
+      if (sideDate) {
+        var dl = clockDateLines(now, z.tz), off = zoneOffset(now, z.tz);
+        sideDate.firstChild.textContent = dl[0];
+        sideDate.lastChild.textContent = dl[1] + (off ? ' · ' + off : '');
       }
       if (fc) {
         var p = zoneParts(now, z.tz);
@@ -465,7 +544,23 @@ function renderWeather(el, d, opts) {
   if (sp && size === 'W' && !opts.span) { sp = [typeof gridCols === 'function' ? gridCols() : 24, 2]; }
   var c = sp ? sp[0] : 99, r = sp ? sp[1] : 99;
   var room = sp ? { w: c * 63 - 38, h: r * 43 - 34 } : null;
-  if (c < 4) { wxCard(el, d, c, r); return; }
+  // On the page: the room it really has, and the cells that come to.
+  var real = sp ? measuredRoom(el) : null;
+  if (real) {
+    room = real;
+    c = Math.max(1, Math.round((room.w + 38) / 63));
+    r = Math.max(1, Math.round((room.h + 34) / 43));
+  }
+  // The definition's Layout: one thing, whatever the size -- or (auto) the
+  // most that fits.
+  var layout = d.layout || 'auto';
+  if (layout === 'line' || (layout === 'auto' && room && room.h < 40)) { wxLine(el, d, room); return; }
+  if (layout === 'reading' || (layout === 'auto' && c < 4)) { wxCard(el, d, c, r, room); return; }
+  if ((layout === 'hours' || layout === 'week') && sp) {
+    try { localStorage.setItem('nav.wx.' + (opts.key || 'preview'), layout === 'week' ? 'daily' : 'hourly'); } catch (e) { /* none */ }
+    wxForecast(el, d, opts, room, c >= 8 && r <= 3 ? 'wide' : r <= 2 ? 'narrow' : r === 3 ? 'stack' : 'tall');
+    return;
+  }
   if (r <= 3) { wxForecast(el, d, opts, room, c >= 8 ? 'wide' : r === 2 ? 'narrow' : 'stack'); return; }
   if (c < 8 || r < 6) { wxForecast(el, d, opts, room, 'tall'); return; }
   // 8x6 and up, and the full view: now, the next hours, the week.
@@ -484,17 +579,49 @@ function renderWeather(el, d, opts) {
   el.appendChild(body);
 }
 
+/** One line, for a widget one row high: the icon and temperature, then the
+ *  conditions, the day's range and the place as the width allows. */
+function wxLine(el, d, room) {
+  var cur = d.current, t = d.daily[0] || {};
+  var range = t.hi != null ? wxTemp(t.hi) + ' / ' + wxTemp(t.lo) : '';
+  var w = room ? room.w : 400, h = room ? room.h : 24;
+  var px = Math.max(12, Math.min(22, Math.floor(h * 0.8)));
+  var line = div('wx-line');
+  line.title = d.place + ': ' + wxTemp(cur.temp) + ', ' + cur.text + (range ? ', ' + range : '');
+  line.style.fontSize = Math.max(11, Math.min(18, Math.floor(h * 0.62))) + 'px';
+  line.appendChild(wxIcon(cur.icon, cur.is_day, px));
+  var temp = div('wx-temp', wxTemp(cur.temp));
+  temp.style.fontSize = px + 'px';
+  line.appendChild(temp);
+  // Each further piece only where its text fits (about 0.55em a character).
+  var used = px * 1.1 + px * 2 + 12, em = parseFloat(line.style.fontSize) * 0.55;
+  [cur.text, range, d.place].forEach(function (s) {
+    if (!s) { return; }
+    var need = s.length * em + 14;
+    if (used + need > w) { return; }
+    used += need;
+    line.appendChild(div('wx-cond', s));
+  });
+  el.appendChild(line);
+}
+
 /** Under four columns: no strip, the reading. Two rows hold two lines; more
- *  rows add the place and the conditions. */
-function wxCard(el, d, c, r) {
+ *  rows add the place and the conditions. Sized to the room it has. */
+function wxCard(el, d, c, r, room) {
   var cur = d.current, t = d.daily[0] || {};
   var range = t.hi != null ? wxTemp(t.hi) + ' / ' + wxTemp(t.lo) : '';
   var box = div('wx-card');
   box.title = d.place + ': ' + wxTemp(cur.temp) + ', ' + cur.text + (range ? ', ' + range : '');
   if (r >= 3) { box.appendChild(div('w-label', d.place)); }
   var top = div('wx-card-top');
-  top.appendChild(wxIcon(cur.icon, cur.is_day, r >= 3 ? 28 : 22));
-  top.appendChild(div('wx-temp', wxTemp(cur.temp)));
+  // The temperature as big as the room allows: what is left by the caption
+  // lines, and about four characters across beside the icon.
+  var lines = r >= 3 ? 3 : 1;
+  var tpx = room ? Math.max(16, Math.min(64, Math.floor(Math.min((room.h - lines * 16) / 1.15, room.w / 3.6)))) : null;
+  top.appendChild(wxIcon(cur.icon, cur.is_day, tpx ? Math.round(tpx * 1.05) : r >= 3 ? 28 : 22));
+  var tempEl = div('wx-temp', wxTemp(cur.temp));
+  if (tpx) { tempEl.style.fontSize = tpx + 'px'; }
+  top.appendChild(tempEl);
   if (r === 2 && c >= 3 && range) { top.appendChild(div('wx-card-range', range)); }
   box.appendChild(top);
   if (r === 2) {

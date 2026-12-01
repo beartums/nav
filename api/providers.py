@@ -37,6 +37,23 @@ from widgets import EVERYONE, SHAPES, ActionError, Provider, register
 WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 WEEK_START = {"type": "enum", "label": "Week starts", "default": "sunday", "choices": WEEKDAYS}
 
+# How a calendar widget lays itself out (widgets-calendar.js), passed through
+# to the page as the payload's `look`. Title: the headline with its controls
+# under it, above the days or in a column beside them. Key: the legend.
+# Preview: hovering Week / Month / Agenda opens that view over the widget
+# after this many seconds; "off" never does.
+CAL_LOOK = {
+    "title_pos": {"type": "enum", "label": "Title and controls", "default": "top",
+                  "choices": ["top", "left", "right"]},
+    "legend": {"type": "bool", "label": "Show the key", "default": True},
+    "view_hover": {"type": "enum", "label": "Hover Week / Month / Agenda to preview it after (seconds)",
+                   "default": "2", "choices": ["off", "1", "2", "3", "5"]},
+}
+
+
+def cal_look(config: dict[str, Any], *extra: str) -> dict[str, Any]:
+    return {k: config[k] for k in (*CAL_LOOK, *extra) if k in config}
+
 # The operator names the service vmsingle-<CR name>; the CR is the chart's
 # fullname, <release>-victoria-metrics-k8s-stack, and the release is
 # `monitoring` (apps/monitoring.yaml). Overridable for when that changes.
@@ -339,6 +356,10 @@ class Clock(Provider):
                   "choices": ["digital", "analog"]},
         "seconds": {"type": "bool", "label": "Show seconds", "default": False},
         "date": {"type": "bool", "label": "Show the date", "default": True},
+        # One clock: the date under the time, or beside it when the widget is
+        # too short for two lines; auto picks whichever lets the time be biggest.
+        "date_pos": {"type": "enum", "label": "Date goes", "default": "auto",
+                     "choices": ["auto", "below", "right", "left"]},
         "hours": {"type": "enum", "label": "Hours", "default": "auto",
                   "choices": ["auto", "12", "24"]},
     }
@@ -356,7 +377,8 @@ class Clock(Provider):
         for z in zones:
             del z["place"]
         return {"zones": zones, "style": config["style"],
-                "seconds": config["seconds"], "date": config["date"], "hours": config["hours"]}
+                "seconds": config["seconds"], "date": config["date"], "hours": config["hours"],
+                "date_pos": config["date_pos"]}
 
 
 @register
@@ -375,6 +397,10 @@ class Weather(Provider):
         "label": {"type": "string", "label": "Show it as (optional)"},
         "units": {"type": "enum", "label": "Units", "default": "metric",
                   "choices": ["metric", "imperial"]},
+        # auto lays out from the widget's real size (widgets-clock-weather.js);
+        # the others keep to one thing: the reading, one line, a strip.
+        "layout": {"type": "enum", "label": "Layout", "default": "auto",
+                   "choices": ["auto", "reading", "line", "hours", "week"]},
     }
 
     async def fetch(self, config: dict[str, Any], who: str) -> dict[str, Any]:
@@ -399,7 +425,9 @@ class Weather(Provider):
                 if why:
                     raise ValueError(f"Open-Meteo: {why}")
                 r.raise_for_status()
-        return weather.payload(r.json(), config.get("label") or name, config["units"])
+        out = weather.payload(r.json(), config.get("label") or name, config["units"])
+        out["layout"] = config.get("layout", "auto")
+        return out
 
 
 # --- the *arr calendars, Seerr, Mealie -------------------------------------------
@@ -450,6 +478,7 @@ class ArrCalendar(Provider):
                  "choices": ["week", "month", "agenda"]},
         "week_start": WEEK_START,
         "unmonitored": {"type": "bool", "label": "Include unmonitored", "default": False},
+        **CAL_LOOK,
     }
 
     @classmethod
@@ -487,6 +516,7 @@ class ArrCalendar(Provider):
             raise ValueError("; ".join(warnings))
         out = media.calendar(parts, config["label"], config["view"], warnings, (start, end))
         out["week_start"] = WEEKDAYS.index(config["week_start"])
+        out["look"] = cal_look(config)
         return out
 
 
@@ -793,6 +823,11 @@ class ChoreboardCalendar(Provider):
         "week_start": WEEK_START,
         "show": {"type": "enum", "label": "Whose chores", "default": "everyone", "choices": ["everyone", "mine"]},
         "skipped": {"type": "bool", "label": "Show skipped days", "default": True},
+        # A chip shows the person's initial, then as width allows these two
+        # in this order, then the rest: "name" puts who before which chore.
+        "first": {"type": "enum", "label": "When space is short, show first", "default": "name",
+                  "choices": ["name", "chore"]},
+        **CAL_LOOK,
     }
 
     @classmethod
@@ -840,6 +875,7 @@ class ChoreboardCalendar(Provider):
                 e["can"], e["cannot"] = [], {}
         out = media.calendar([events], config["label"], config["view"], [], (start, end))
         out["week_start"] = WEEKDAYS.index(config["week_start"])
+        out["look"] = cal_look(config, "first")
         public = creds.resolve("choreboard")[2]
         # Links into Choreboard while acting as someone keep acting as them
         # there (?act_as=<id>; Choreboard checks the viewer is an admin).

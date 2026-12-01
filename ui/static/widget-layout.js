@@ -60,9 +60,29 @@ function pageCats(all) {
 
 // `body` is the widget's own element; the cell around it also carries the
 // admin controls, which a redraw must not wipe.
+// A widget lays itself out from the room it really has (cellRoom), so when its
+// cell changes size -- the window, the grid, a neighbour -- it is drawn again.
+// The CELL is watched, not the widget: what a widget draws can't resize it.
+var WIDGET_RO = typeof ResizeObserver === 'function' ? new ResizeObserver(function (entries) {
+  entries.forEach(function (e) {
+    var cell = e.target, body = cell._wBody;
+    if (!body || !body.isConnected) { WIDGET_RO.unobserve(cell); return; }
+    var w = Math.round(cell.clientWidth), h = Math.round(cell.clientHeight), was = cell._wSize;
+    cell._wSize = [w, h];
+    if (!was || (Math.abs(was[0] - w) < 6 && Math.abs(was[1] - h) < 6)) { return; }
+    clearTimeout(cell._wT);
+    cell._wT = setTimeout(function () { if (body.isConnected) { fillWidget(body, body._defId); } }, 120);
+  });
+}) : null;
+
 function fillWidget(body, defId) {
   var got = WIDGET_DATA[defId];
   var cell = body.parentNode;
+  body._defId = defId;
+  if (WIDGET_RO && cell && cell.nodeType === 1 && cell._wBody !== body) {
+    cell._wBody = body;
+    WIDGET_RO.observe(cell);
+  }
   var ds = cell && cell.dataset ? cell.dataset : {};
   // `size` is the named size to draw; `span` the cells it really has (bigger,
   // for a size past the largest -- see sizeBase in group-grid.js).
@@ -472,7 +492,10 @@ function buildWidgetLibrary() {
     host.appendChild(bar);
   }
 
-  if (filt !== 'apps') { host.appendChild(newWidgetButton(ADMIN_MODE ? 'widget-new' : 'widget-new-mine')); }
+  if (filt !== 'apps') {
+    host.appendChild(newWidgetButton(ADMIN_MODE ? 'widget-new' : 'widget-new-mine'));
+    host.appendChild(newTextButton());
+  }
   if (free) { host.appendChild(newGroupButton()); host.appendChild(newShapeButton()); }
 
   var ul = document.createElement('ul');
@@ -498,6 +521,30 @@ function buildWidgetLibrary() {
 
 /** "New widget": click to design one into the library, or DRAG it onto the
  *  page to design one that is placed where it was dropped. */
+// What "+ Text" (and any type-specific new button) asked for, read once by
+// the designer that its drop or click opens.
+var NEW_WIDGET_TYPE = null;
+function takeNewType() { var t = NEW_WIDGET_TYPE; NEW_WIDGET_TYPE = null; return t; }
+
+/** "+ Text": a text block -- click to write one, or drag it onto the page. */
+function newTextButton() {
+  var b = document.createElement('button');
+  b.type = 'button';
+  b.id = 'text-new';
+  b.className = 'wl-new';
+  b.textContent = '+ Text';
+  b.title = 'A block of formatted text: click to write one, or drag onto the page to put one there';
+  b.draggable = true;
+  b.addEventListener('click', function () { widgetDesigner(null, null, { type: 'text' }); });
+  b.addEventListener('dragstart', function (ev) {
+    NEW_WIDGET_TYPE = 'text';
+    DRAG.newWidget = true; DRAG.def = null; DRAG.slug = null; DRAG.widget = null; DRAG.group = null;
+    if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = 'copy'; ev.dataTransfer.setData('text/plain', 'new-text'); }
+  });
+  b.addEventListener('dragend', function () { DRAG.newWidget = false; clearDropMarks(); });
+  return b;
+}
+
 function newWidgetButton(id) {
   var nb = document.createElement('button');
   nb.type = 'button';
@@ -508,6 +555,7 @@ function newWidgetButton(id) {
   nb.draggable = true;
   nb.addEventListener('click', function () { widgetDesigner(null); });
   nb.addEventListener('dragstart', function (ev) {
+    NEW_WIDGET_TYPE = null;
     DRAG.newWidget = true; DRAG.def = null; DRAG.slug = null; DRAG.widget = null; DRAG.group = null;
     if (ev.dataTransfer) {
       ev.dataTransfer.effectAllowed = 'copy';

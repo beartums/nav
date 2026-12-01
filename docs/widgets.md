@@ -173,6 +173,7 @@ Sizes: XS 2×2 (dot; the word is its tooltip), S 4×2.
 | `events` | array | **Required.** |
 | `label` | string | Headline. |
 | `view` | `"week"` \| `"month"` \| `"agenda"` | Which view it opens on. Each viewer can switch it. |
+| `look` | object | Optional layout: `title_pos` `"top"` \| `"left"` \| `"right"` (the headline with its controls under it, above or beside the days); `legend` boolean (the key); `view_hover` `"off"` or seconds, `"1"`–`"5"` (rest on Week / Month / Agenda to open that view over the widget); `first` `"name"` \| `"chore"` (person chips: which comes first when space is short). A week too short for columns is drawn as day pills, filled when something is on. |
 | `warnings` | string[] | Shown in one line under the calendar, e.g. one source of several failing. |
 | `range` | `["YYYY-MM-DD", "YYYY-MM-DD"]` | The days your events cover. ‹ and › step a week or month only while the view stays inside it. Without it, the page assumes 37 days back to 44 ahead. |
 | `legend` | `[{label, series}]` | Your own legend, replacing the kinds one. E.g. one entry per person. |
@@ -257,6 +258,7 @@ and is shown in the sheet.
 | `style` | `"digital"` \| `"analog"` | |
 | `seconds`, `date` | boolean | |
 | `hours` | `"auto"` \| `"12"` \| `"24"` | |
+| `date_pos` | `"auto"` \| `"below"` \| `"right"` \| `"left"` | One clock: the date under the time, or beside it in two short lines. `auto` picks whichever lets the time be biggest. |
 
 The browser does the ticking, so a remote clock only needs to send its zones.
 
@@ -269,6 +271,7 @@ The browser does the ticking, so a remote clock only needs to send its zones.
 | `units` | `{temp, wind}` | Labels, e.g. `{"temp": "°C", "wind": "km/h"}`. |
 | `hourly` | `[{t, temp, pop, is_day, text, icon}]` | From the current hour. `t` is local ISO without an offset. |
 | `daily` | `[{date, hi, lo, pop, sunrise, sunset, text, icon}]` | |
+| `layout` | `"auto"` \| `"reading"` \| `"line"` \| `"hours"` \| `"week"` | `auto` lays out from the widget's real size (one row high: one line; narrow: the reading, sized to fit). The others keep to one thing at any size. |
 
 `icon` is one of `clear`, `partly`, `cloud`, `fog`, `drizzle`, `rain`,
 `snow`, `storm`. `pop` is precipitation chance, 0–100.

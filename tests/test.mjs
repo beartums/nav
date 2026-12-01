@@ -2107,7 +2107,7 @@ test('the calendar: week from Sunday, month, or agenda by choice; small sizes dr
   window.renderWidget(big, cal, { key: 'cal2', size: 'XL', span: [12, 8] });
   assert.ok(big.querySelector('.cal-month .cal-chip'), 'XL has room for names');
 });
-test('choreboard chips: initial, then icon, then name, then chore, as width allows', async () => {
+test('choreboard chips: initial, then name, then icon, then chore, as width allows (or icon first, by choice)', async () => {
   const { window, doc } = await boot();
   const d = new window.Date(); d.setDate(d.getDate() + 1);
   const day = window.calDay(d);
@@ -2121,10 +2121,14 @@ test('choreboard chips: initial, then icon, then name, then chore, as width allo
     const line = box.querySelector('.cal-pline');
     return [...line.children].map((c) => c.className.split(' ')[0]);
   };
+  window.CAL_RENDER = null;      // no definition: the name comes first
   assert.deepEqual(parts(30), ['cal-init']);
-  assert.deepEqual(parts(50), ['cal-init', 'cal-ic']);
+  assert.deepEqual(parts(50), ['cal-init', 'cal-who'], 'short of room, the name before the chore');
   assert.deepEqual(parts(90), ['cal-init', 'cal-ic', 'cal-who']);
   assert.deepEqual(parts(160), ['cal-init', 'cal-ic', 'cal-who', 'cal-t']);
+  window.CAL_RENDER = { defId: '', d: { look: { first: 'chore' } } };
+  assert.deepEqual(parts(50), ['cal-init', 'cal-ic'], '"show first: chore" puts the icon first');
+  window.CAL_RENDER = null;
   // The initial is in the person's colour; the full story is in the label.
   const box = doc.createElement('div');
   const byDay = {}; byDay[day] = [ev];
@@ -3697,13 +3701,43 @@ test('a digital clock shows each zone, its date and its offset', async () => {
   assert.match(times[0], /^\d{2}:\d{2}$/, '24-hour, no seconds');
   assert.deepEqual([...el.querySelectorAll('.c-label')].map((x) => x.textContent), ['Home', 'Tokyo']);
   assert.ok(el.querySelectorAll('.c-date')[0].textContent.length > 3, 'the date is shown');
-  // XS: one zone, just the time.
+  // XS: one zone, no seconds; the date under it only because it fits there.
   const xs = doc.createElement('div');
   doc.body.appendChild(xs);
   window.renderWidget(xs, CLOCK({ seconds: true }), { size: 'XS' });
   assert.equal(xs.querySelectorAll('.c-time').length, 1);
-  assert.equal(xs.querySelector('.c-date'), null);
+  assert.doesNotMatch(xs.querySelector('.c-time').textContent, /:\d\d:\d\d/, 'no seconds when tiny');
   assert.equal(xs.querySelector('.w-sub'), null, 'no room to say so: the hover view has the rest');
+});
+
+test('one clock puts its date beside the time when it is too short to stack them, left or right', async () => {
+  const { window, doc } = await boot(APPS);
+  const one = (extra, opts) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, CLOCK({ zones: [{ label: '', tz: 'UTC' }], ...extra }), opts);
+    return el;
+  };
+  // One row high: no room for a line under the time, so the date goes beside it.
+  const thin = one({}, { size: 'S', span: [6, 1] });
+  assert.ok(thin.querySelector('.c-wrap.c-side.c-date-right'), 'beside the time');
+  assert.equal(thin.querySelectorAll('.c-dside > div').length, 2, 'weekday over day and month');
+  assert.match(thin.querySelector('.c-d1').textContent, /\w/);
+  assert.equal(thin.querySelector('.c-date'), null, 'not under as well');
+  const tPx = parseFloat(thin.querySelector('.c-time').style.fontSize);
+  const dPx = parseFloat(thin.querySelector('.c-dside').style.fontSize);
+  assert.ok(dPx < tPx && tPx * 1.2 <= 27 + 1, 'the time fills the row; the date is smaller');
+  // Asked for the left: it goes left.
+  assert.ok(one({ date_pos: 'left' }, { size: 'S', span: [6, 1] }).querySelector('.c-wrap.c-date-left'));
+  // Tall enough: under, as before.
+  const tall = one({}, { size: 'M', span: [4, 4] });
+  assert.equal(tall.querySelector('.c-side'), null);
+  assert.ok(tall.querySelector('.c-date'));
+  // "Below" where it cannot fit below still shows the date, beside.
+  assert.ok(one({ date_pos: 'below' }, { size: 'S', span: [6, 1] }).querySelector('.c-side'));
+  // No date asked for: none, anywhere.
+  const none = one({ date: false }, { size: 'S', span: [6, 1] });
+  assert.equal(none.querySelector('.c-dside, .c-date'), null);
 });
 
 test('an analog clock turns its hands to the time', async () => {
@@ -5243,4 +5277,228 @@ test('access: the key beside a person sets one password in Authentik and their a
   assert.match(dlg.textContent, /Jellyfin: HTTP 400: too short/);
   assert.equal(btn('authentik').getAttribute('aria-pressed'), 'false', 'done: unpressed');
   assert.equal(btn('jellyfin').getAttribute('aria-pressed'), 'true', 'failed: still pressed to retry');
+});
+
+// --- layout polish (photos, title styles, shapes, text, small widgets) -----------
+
+test('a group picture can be dragged into place, zoomed and fitted; saved when it settles', async () => {
+  const img = 'api/images/' + 'ef'.repeat(32);
+  const groups = [{ id: 'g1', name: 'G', kind: 'static', x: 0, y: 4, w: 8, h: 3, bg: { img } }];
+  const { window, doc, seen } = await boot(USER, null, freeWith(groups, placed({ books: { x: 12, y: 0 } })),
+    (w) => w.localStorage.setItem('nav.layout', '7'));
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.querySelector('li.fgroup .fg-btn[title="Background"]'), 'button');
+  click(doc.querySelector('li.fgroup .fg-btn[title="Background"]'));
+  const frame = doc.querySelector('#bg-picker .ph-frame');
+  assert.ok(frame, 'a picture gets a Position preview to drag in');
+  const saves = () => seen.filter((r) => r.url === 'api/layouts/7/free-groups');
+  const ev = (type, x, y) => frame.dispatchEvent(new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
+  ev('pointerdown', 100, 50); ev('pointermove', 60, 30);
+  assert.equal(saves().length, 0, 'nothing saved while it moves');
+  assert.match(doc.querySelector('li.fgroup').style.background, /api\/images/, 'drawn live on the group');
+  ev('pointerup', 60, 30);
+  await settle(window, () => saves().length === 1, 'saved on release');
+  const pos = JSON.parse(saves().pop().body).groups[0].bg.pos;
+  assert.ok(pos[0] > 50 && pos[1] > 50, 'dragged left and up shows more of the right and bottom: ' + pos);
+  // Zoom and fit.
+  const zoom = doc.querySelector('#bg-picker .ph-zoom input');
+  zoom.value = '200'; zoom.dispatchEvent(new window.Event('input')); zoom.dispatchEvent(new window.Event('change'));
+  click(doc.querySelector('#bg-picker .ph-fit button[data-v="contain"]'));
+  await settle(window, () => saves().length === 3, 'each change saved');
+  const bg = JSON.parse(saves().pop().body).groups[0].bg;
+  assert.equal(bg.zoom, 200);
+  assert.equal(bg.fit, 'contain');
+  click(doc.querySelector('#bg-picker .ph-centre'));
+  await settle(window, () => saves().length === 4, 'centred');
+  assert.deepEqual(JSON.parse(saves().pop().body).groups[0].bg, { img, fit: 'contain' }, 'centre: no pos, no zoom');
+});
+
+test('crop and size: a new picture is made from one, and used', async () => {
+  const sha = 'aa'.repeat(32), made = 'bb'.repeat(32);
+  const base = freeRoutes(placed({ sonarr: { x: 0, y: 0 } }));
+  const { window, doc, seen } = await boot(USER, null,
+    (u) => (u === 'api/images' ? { ok: true, url: 'api/images/' + made, images: [{ url: 'api/images/' + sha, used: 0 }] } : base(u)),
+    (w) => w.localStorage.setItem('nav.layout', '7'));
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.body.classList.contains('edit-mode') && doc.querySelector('#widget-lib .wl-chip'), 'edit');
+  click(doc.getElementById('edit-bg-btn'));
+  await settle(window, () => doc.querySelector('#bg-picker .bg-thumb-crop'), 'your images, with ✂');
+  // jsdom: no canvas and no image decoding -- stand in for both.
+  let asked = null;
+  window.cropToBlob = (im, r) => { asked = r; return Promise.resolve(new window.Blob(['j'], { type: 'image/jpeg' })); };
+  click(doc.querySelector('#bg-picker .bg-thumb-crop'));
+  const dlg = doc.querySelector('.crop-dlg');
+  assert.ok(dlg, 'the crop dialog opens');
+  const im = dlg.querySelector('.crop-stage img');
+  Object.defineProperty(im, 'naturalWidth', { value: 2000 });
+  Object.defineProperty(im, 'naturalHeight', { value: 1000 });
+  im.dispatchEvent(new window.Event('load'));
+  click([...dlg.querySelectorAll('.fs-pressed button')].find((b) => b.textContent === '1:1'));
+  click([...dlg.querySelectorAll('.fs-pressed button')].find((b) => b.textContent === '800'));
+  assert.match(dlg.querySelector('.crop-info').textContent, /2000 × 1000 px → 800 × 800 px/);
+  click(doc.getElementById('crop-save'));
+  await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/style'), 'the new picture is the background');
+  assert.equal(JSON.stringify(asked), JSON.stringify({ sx: 500, sy: 0, sw: 1000, sh: 1000, w: 800, h: 800 }),
+               'the centred square, made 800px');
+  assert.deepEqual(JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/style').pop().body), { bg: { img: 'api/images/' + made } });
+  assert.equal(doc.querySelector('.crop-dlg'), null, 'closed');
+});
+
+test('a group title takes a text style -- font, size, colour, shadow -- from Aa', async () => {
+  const groups = [{ id: 'g1', name: 'Kitchen', kind: 'static', x: 0, y: 4, w: 8, h: 3,
+                    style: { size: 24, shadow: 'glow' } }];
+  const { window, doc, seen } = await boot(USER, null, freeWith(groups, placed({ books: { x: 12, y: 0 } })),
+    (w) => w.localStorage.setItem('nav.layout', '7'));
+  await settle(window, () => doc.querySelector('li.fgroup .fg-name'), 'drawn');
+  const name = doc.querySelector('li.fgroup .fg-name');
+  assert.equal(name.style.fontSize, '24px');
+  assert.match(name.style.textShadow, /var\(--bg\)/, 'a glow in the page colour');
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.querySelector('li.fgroup .fg-style'), 'Aa');
+  click(doc.querySelector('li.fgroup .fg-style'));
+  const sel = (t) => [...doc.querySelectorAll('.smalldlg select')].find((s) => s.title === t);
+  sel('Font').value = 'serif'; sel('Font').dispatchEvent(new window.Event('change'));
+  sel('Shadow').value = 'strong'; sel('Shadow').dispatchEvent(new window.Event('change'));
+  click(doc.getElementById('fgstyle-save'));
+  await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/free-groups'), 'saved');
+  assert.deepEqual(JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/free-groups').pop().body).groups[0].style,
+                   { size: 24, shadow: 'strong', font: 'serif' });
+});
+
+test('shapes: drawn from points with an outline, and filled with a photo', async () => {
+  const img = 'api/images/' + 'cc'.repeat(32);
+  const shapes = [{ id: 's1', name: '', kind: 'shape', x: 0, y: 0, w: 6, h: 4, z: -1,
+                    look: { form: 'hexagon', fill: 'blue', fill_a: 20, line: 'ink', line_w: 3, line_s: 'dashed',
+                            img: { img, pos: [10, 90] } } },
+                  { id: 's2', name: '', kind: 'shape', x: 8, y: 0, w: 6, h: 4, z: -2,
+                    look: { form: 'round', fill_a: 100, line_w: 0, line_s: 'solid', img: { img } } }];
+  const { window, doc, seen } = await boot(USER, null, freeWith(shapes, placed({ books: { x: 20, y: 0 } })),
+    (w) => w.localStorage.setItem('nav.layout', '7'));
+  await settle(window, () => doc.querySelector('li.fshape .fs-art'), 'drawn');
+  const hex = doc.querySelector('li.fshape[data-key="g:s1"] .fs-art');
+  assert.ok(hex.classList.contains('fs-poly'));
+  assert.match(hex.querySelector('.fs-fill').style.clipPath, /^polygon\(25% 0%, 75% 0%/);
+  assert.match(hex.querySelector('.fs-fill').style.background, /series-1.*api\/images\/c+.*10% 90%/, 'a tint over the photo, placed');
+  const pg = hex.querySelector('svg.fs-line polygon');
+  assert.equal(pg.getAttribute('vector-effect'), 'non-scaling-stroke', 'the line keeps its width when stretched');
+  assert.equal(pg.getAttribute('stroke-dasharray'), '9 6');
+  assert.match(doc.querySelector('li.fshape[data-key="g:s2"] .fs-art').style.background, /api\/images/, 'a box shape takes a photo too');
+  // The picker offers the new forms and a photo.
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.querySelector('li.fshape[data-key="g:s1"] .fs-style'), 'tools');
+  click(doc.querySelector('li.fshape[data-key="g:s1"] .fs-style'));
+  const pk = doc.getElementById('bg-picker');
+  for (const f of ['star', 'heart', 'arrow', 'bubble']) { assert.ok(pk.querySelector(`.fs-pressed button[data-v="${f}"]`), f); }
+  click(pk.querySelector('.fs-pressed button[data-v="star"]'));
+  await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/free-groups'), 'saved');
+  assert.equal(JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/free-groups').pop().body).groups[0].look.form, 'star');
+  click(pk.querySelector('.fs-photo-rm'));
+  await settle(window, () => !JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/free-groups').pop().body).groups[0].look.img, 'photo out');
+});
+
+test('+ Text opens the designer on a text block, and dropping it puts one on the page', async () => {
+  const types = { types: [...TYPES.types, { type: 'text', title: 'Text block', app: '*', shape: 'text',
+    config_schema: { html: { type: 'string', label: 'Text', default: '', rich: true } } }] };
+  const base = freeRoutes(placed({ sonarr: { x: 12, y: 0 } }));
+  const { window, doc } = await boot(USER, null, (u) => (u.startsWith('api/widgets/types') ? types : base(u)),
+    (w) => w.localStorage.setItem('nav.layout', '7'));
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.getElementById('text-new'), 'the panel offers + Text');
+  click(doc.getElementById('text-new'));
+  await settle(window, () => doc.querySelectorAll('#wd-type option').length === 3, 'types');
+  assert.equal(doc.getElementById('wd-type').value, 'text', 'already a text block');
+  assert.equal(doc.getElementById('wd-title').value, 'Text block');
+  window.closeEditor();
+  // Dragged onto the page: the same, and the type is used once.
+  let opened = null;
+  const real = window.widgetDesigner;
+  window.widgetDesigner = (a, b, o) => { opened = o; };
+  drag(window, doc.getElementById('text-new'), doc.querySelector('ul.ugrid.free'));
+  assert.equal(opened && opened.type, 'text');
+  assert.equal(window.takeNewType(), null, 'read once');
+  window.widgetDesigner = real;
+});
+
+test('a short calendar: days as pills (hover for what), tighter padding; a title beside; no key; chores keep initials', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const cal = (look, events) => ({ type: 'arr.calendar', shape: 'calendar', data: { label: 'Coming up', view: 'week',
+    events: events || [{ kind: 'tv', date: today, title: 'Show', sub: 'S1E1', done: false }], look } });
+  const short = doc.createElement('div');
+  window.renderWidget(short, cal({}), { key: 'cs1', size: 'L', span: [8, 2] });
+  assert.ok(short.classList.contains('w-tight'), 'small: less padding');
+  assert.equal(short.querySelectorAll('.cal-pills .cal-sday').length, 7, 'seven pills');
+  assert.equal(short.querySelector('.cal-week'), null, 'no columns');
+  assert.ok(short.querySelector('.cal-sday.cal-on'), 'today is filled: something is on');
+  // Title and controls in a column, and no key.
+  const side = doc.createElement('div');
+  window.renderWidget(side, cal({ title_pos: 'right', legend: false }), { key: 'cs2', size: 'XL', span: [12, 8] });
+  assert.ok(side.classList.contains('cal-side') && side.classList.contains('cal-side-right'));
+  assert.ok(side.querySelector('.cal-frame > .cal-head .cal-toggle'), 'controls under the title, beside the days');
+  assert.equal(side.querySelector('.cal-legend'), null, 'the key is off');
+  // Chores in a short week: still who, as initials.
+  const chores = doc.createElement('div');
+  window.renderWidget(chores, { type: 'choreboard.calendar', shape: 'calendar', data: { label: 'Chores', view: 'week',
+    events: [{ date: today, title: 'Bins', initial: 'C', series: 3, who: 'Cara', name: 'Bins' }] } },
+    { key: 'cs3', size: 'L', span: [8, 2] });
+  assert.equal(chores.querySelector('.cal-pills'), null, 'not pills: who has it is the point');
+  assert.ok(chores.querySelector('.cal-col .cal-init'), 'the person shows');
+});
+
+test('resting on another view\'s button opens it after the delay; leaving closes it', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'arr.calendar', shape: 'calendar', data: { label: 'Coming up', view: 'week',
+    events: [{ kind: 'tv', date: today, title: 'Show', sub: '', done: false }], look: { view_hover: '1' } } },
+    { key: 'vh1', size: 'XL', span: [12, 8] });
+  const month = el.querySelector('.cal-toggle [data-mode=month]');
+  month.dispatchEvent(new window.MouseEvent('mouseenter'));
+  assert.equal(doc.querySelector('.cal-vpeek'), null, 'not at once');
+  await new Promise((r) => setTimeout(r, 1100));
+  const pop = doc.querySelector('.cal-vpeek');
+  assert.ok(pop && pop.querySelector('.cal-month'), 'the month opens over the widget');
+  assert.equal(el.querySelector('.cal-month'), null, 'a look, not a switch');
+  month.dispatchEvent(new window.MouseEvent('mouseleave'));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(doc.querySelector('.cal-vpeek'), null, 'closed');
+  // Off: nothing opens.
+  const off = doc.createElement('div');
+  doc.body.appendChild(off);
+  window.renderWidget(off, { type: 'arr.calendar', shape: 'calendar', data: { label: 'C', view: 'week', events: [],
+    look: { view_hover: 'off' } } }, { key: 'vh2', size: 'XL', span: [12, 8] });
+  off.querySelector('.cal-toggle [data-mode=agenda]').dispatchEvent(new window.MouseEvent('mouseenter'));
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal(doc.querySelector('.cal-vpeek'), null);
+});
+
+test('weather: one row is one line; a small card scales its reading; Layout keeps to one thing', async () => {
+  const { window, doc } = await boot();
+  const wx = (extra) => ({ type: 'weather', shape: 'weather', data: { place: 'Brooklyn', units: { temp: '°F' },
+    current: { temp: 41, text: 'Partly cloudy', icon: 'partly', is_day: true },
+    hourly: [{ t: '2026-12-01T10:00', temp: 41, icon: 'partly', is_day: true, text: 'Partly cloudy', pop: 10 }],
+    daily: [{ date: '2026-12-01', hi: 45, lo: 33, icon: 'partly', text: 'Partly cloudy', pop: 10 }], ...extra } });
+  const line = doc.createElement('div');
+  window.renderWidget(line, wx({}), { key: 'w1', size: 'W', span: [12, 1] });
+  assert.ok(line.querySelector('.wx-line'), 'one row: one line');
+  assert.deepEqual([...line.querySelectorAll('.wx-line .wx-cond')].map((x) => x.textContent),
+                   ['Partly cloudy', '45° / 33°', 'Brooklyn'], 'as much as the width allows');
+  const narrow = doc.createElement('div');
+  window.renderWidget(narrow, wx({}), { key: 'w2', size: 'S', span: [2, 1] });
+  assert.equal(narrow.querySelectorAll('.wx-line .wx-cond').length, 0, 'narrow: just the reading');
+  const card = doc.createElement('div');
+  window.renderWidget(card, wx({}), { key: 'w3', size: 'XS', span: [3, 3] });
+  assert.ok(parseFloat(card.querySelector('.wx-card .wx-temp').style.fontSize) > 20, 'the reading grows with the card');
+  const reading = doc.createElement('div');
+  window.renderWidget(reading, wx({ layout: 'reading' }), { key: 'w4', size: 'L', span: [8, 6] });
+  assert.ok(reading.querySelector('.wx-card'), 'Layout: reading, even when big');
+  const week = doc.createElement('div');
+  window.renderWidget(week, wx({ layout: 'week' }), { key: 'w5', size: 'M', span: [6, 3] });
+  assert.ok(week.querySelector('.wx-days-strip'), 'Layout: week starts on the week');
 });

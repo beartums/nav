@@ -552,6 +552,34 @@ body.editing #editor { display:block; }
 .cal-day-h { font-size:12px; font-weight:600; margin-bottom:2px; }
 .cal-day-pop .cal-chip .cal-t { white-space:normal; overflow-wrap:break-word; }
 .cal-warn { margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Small calendars: less padding, the room goes to the days. */
+.widget.w-tight { padding:5px 6px; }
+.widget.w-tight .cal-head { gap:6px; margin-bottom:2px; }
+.widget.w-tight .cal-week { gap:2px; }
+/* A week too short for columns: a row of day pills (calPillCell). */
+.cal-pills { margin-top:2px; }
+.cal-pills .cal-sday { padding:2px 0; }
+.cal-pills-1 .cal-sdow { display:none; }
+.cal-pills-1 .cal-sday { padding:1px 0; }
+/* A month too short for marks: each day its number, filled when something is on. */
+.cal-month-pills .cal-cell { border-top:0; border-radius:4px; align-items:center; justify-content:center; padding:0; }
+.cal-month-pills .cal-cell.cal-on { background:color-mix(in srgb, var(--ev) 55%, transparent); }
+.cal-month-pills .cal-cell.cal-on .cal-n { color:var(--fg); font-weight:600; }
+/* Title and controls in a column beside the days. */
+.cal-side .cal-frame { display:flex; gap:8px; min-height:0; height:100%; }
+.cal-side.cal-side-right .cal-frame { flex-direction:row-reverse; }
+.cal-side .cal-frame > .cal-head { flex:0 0 auto; flex-direction:column; align-items:stretch; gap:4px; margin:0; }
+.cal-side .cal-frame > .cal-head .w-label { white-space:normal; }
+.cal-side .cal-frame > .cal-head .cal-legend { flex-wrap:wrap; flex:0 0 auto; }
+.cal-side .cal-frame > .cal-head .cal-toggle { margin-left:0; }
+.cal-side .cal-frame > .cal-head .cal-nav { flex-wrap:wrap; }
+.cal-side .cal-frame > .cal-body { flex:1 1 auto; min-width:0; }
+/* Person chips, name first: the name keeps its width, the chore's name gives way. */
+.cal-name-first .cal-who { flex:0 1 auto; }
+.cal-name-first .cal-t { flex:0 1000 auto; min-width:0; }
+/* Another view, opened by resting on its button. */
+.cal-vpeek { position:fixed; z-index:65; height:340px; max-height:calc(100vh - 16px); overflow:auto;
+             box-shadow:0 8px 24px rgba(0,0,0,.25); }
 #editor.wide { width:min(560px, calc(100vw - 24px)); }
 /* Access (access.js): people x groups, staged changes marked. */
 /* The access grids may use the whole window width (they scroll inside it, never past it). */
@@ -796,6 +824,11 @@ ul.ugrid > li.size-XS > a.app:focus-visible .text { display:block; }
 .c-stack.c-digital .c-item { grid-template-columns:1fr; }
 .c-stack.c-digital .c-label, .c-stack.c-digital .c-time, .c-stack.c-digital .c-date { grid-column:1; grid-row:auto; text-align:left; }
 .c-time-sm { font-size:12px; font-variant-numeric:tabular-nums; }
+/* One clock, the date beside the time (singleClockPlan): two lines as tall as the time. */
+.c-side .c-row { display:flex; align-items:center; gap:.3em; min-width:0; }
+.c-side .c-dside { line-height:1.05; color:var(--muted); white-space:nowrap; }
+.c-side.c-date-left .c-dside { order:-1; text-align:right; }
+.c-side .c-item { justify-content:center; }
 .c-date, .c-off { font-size:12px; color:var(--muted); white-space:nowrap; }
 .c-face .c-rim { fill:none; stroke:var(--viz-axis); stroke-width:2; }
 .c-face .c-tick { stroke:var(--viz-axis); stroke-width:1.5; stroke-linecap:round; }
@@ -816,6 +849,9 @@ ul.ugrid > li.widget-cell.shape-clock.size-XS .c-label { font-size:11px; }
 .wx-ico .fill { fill:var(--card); }
 .wx-ico .dot { fill:currentColor; stroke:none; }
 .wx-xs { display:flex; align-items:center; gap:6px; height:100%; }
+.wx-line { display:flex; align-items:center; gap:6px; height:100%; min-width:0; white-space:nowrap; overflow:hidden; }
+.wx-line .wx-temp { line-height:1; }
+.wx-line .wx-cond { font-size:inherit; }
 .wx-xs .wx-temp { font-size:20px; }
 .wx-now { display:flex; align-items:center; gap:10px; }
 .wx-now-txt { min-width:0; }
@@ -1093,6 +1129,11 @@ ul.ugrid.free > li.fshape.fs-front { z-index:3; }
 .fs-ellipse { border-radius:50%; }
 .fs-hline { align-self:center; height:0; }
 .fs-vline { flex:0 0 0; width:0; margin:0 auto; }
+.fs-poly { position:relative; }
+.fs-poly > .fs-fill { position:absolute; inset:0; }
+.fs-poly > svg.fs-line { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.shape-picker .fs-photo { display:flex; gap:4px; align-items:center; margin-top:4px; }
+.shape-picker .fs-photo-btn { flex:1 1 auto; text-align:left; }
 body.admin-mode li.fshape, body.edit-mode li.fshape { outline:1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
 li.fshape > .fs-tools { position:absolute; top:3px; left:3px; display:flex; align-items:center; gap:1px; padding:1px 3px;
   pointer-events:auto; background:var(--card); border:1px solid var(--line); border-radius:6px; opacity:.7; }
@@ -1109,6 +1150,10 @@ li.fshape > .resize-handle { pointer-events:auto; }
 .fg-title { height:var(--fg-title-h, 33px); flex:0 0 var(--fg-title-h, 33px); display:flex; align-items:center; gap:6px; padding:0 12px;
   font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
 .fg-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* A styled title may be bigger than its row: let it show, over what is under it. */
+.fg-title.fg-styled { overflow:visible; position:relative; z-index:1; }
+.fg-title.fg-styled .fg-name { overflow:visible; }
+.fg-btn.fg-style { font-family:Georgia, serif; font-size:12px; }
 body.edit-mode .fg-title { cursor:move; }
 body.edit-mode .fg-name { cursor:text; }
 .fg-btn { border:0; background:none; padding:0 4px; color:var(--muted); font-size:14px; line-height:1; }
@@ -1138,6 +1183,25 @@ ul.ugrid.fg-body { padding:0; }
 .bg-thumb-del { position:absolute; top:1px; right:1px; width:16px; height:16px; padding:0; border:0; border-radius:50%;
   font-size:11px; line-height:16px; background:rgba(0,0,0,.55); color:#fff; display:none; }
 .bg-thumb:hover .bg-thumb-del, .bg-thumb:focus-within .bg-thumb-del { display:block; }
+.bg-thumb-crop { position:absolute; top:1px; left:1px; width:16px; height:16px; padding:0; border:0; border-radius:50%;
+                 font-size:10px; line-height:16px; background:var(--card); color:var(--fg); display:none; cursor:pointer; }
+.bg-thumb:hover .bg-thumb-crop, .bg-thumb:focus-within .bg-thumb-crop { display:block; }
+/* --- placing a picture in its space (photo.js) --------------------------------- */
+.bg-picker { max-height:calc(100vh - 16px); overflow:auto; }
+.ph-place { display:flex; flex-direction:column; gap:6px; }
+.ph-frame { border:1px solid var(--line); border-radius:6px; cursor:grab; touch-action:none; outline-offset:2px; }
+.ph-frame.moving { cursor:grabbing; }
+.ph-row { display:flex; align-items:center; gap:6px; }
+.ph-zoom input { flex:1 1 auto; min-width:0; }
+.ph-centre { margin-left:auto; }
+.bg-crop { align-self:flex-start; margin-top:4px; }
+.crop-dlg { max-width:min(560px, calc(100vw - 32px)); }
+.crop-stage { position:relative; overflow:hidden; margin:8px 0; user-select:none; background:var(--bg); }
+.crop-stage img { display:block; }
+.crop-rect { position:absolute; box-shadow:0 0 0 9999px rgba(0,0,0,.5); outline:1px solid #fff; cursor:move; touch-action:none; }
+.crop-h { position:absolute; width:12px; height:12px; background:#fff; border:1px solid #000; border-radius:2px; }
+.crop-nw { left:-6px; top:-6px; cursor:nwse-resize; } .crop-se { right:-6px; bottom:-6px; cursor:nwse-resize; }
+.crop-ne { right:-6px; top:-6px; cursor:nesw-resize; } .crop-sw { left:-6px; bottom:-6px; cursor:nesw-resize; }
 
 /* Text blocks (richtext.js): the drawn block, and the formatting editor. */
 .widget-text { overflow:auto; }

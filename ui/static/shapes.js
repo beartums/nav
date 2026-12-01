@@ -13,7 +13,45 @@
 
 var SHAPE_FORMS = [['rect', '▭', 'Rectangle'], ['round', '▢', 'Rounded rectangle'],
                    ['ellipse', '◯', 'Ellipse'], ['hline', '─', 'Line across'],
-                   ['vline', '│', 'Line down']];
+                   ['vline', '│', 'Line down'],
+                   ['triangle', '△', 'Triangle'], ['rtriangle', '◺', 'Right triangle'], ['diamond', '◇', 'Diamond'],
+                   ['pentagon', '⬠', 'Pentagon'], ['hexagon', '⬡', 'Hexagon'], ['octagon', '⯃', 'Octagon'],
+                   ['star', '☆', 'Star'], ['heart', '♡', 'Heart'], ['arrow', '➜', 'Arrow'],
+                   ['chevron', '❯', 'Chevron'], ['parallelogram', '▱', 'Parallelogram'],
+                   ['trapezoid', '⏢', 'Trapezoid'], ['cross', '✚', 'Cross'], ['bubble', '💬', 'Speech bubble']];
+
+// Outlines drawn from points, in percent of the shape's box (it stretches to
+// the box). The fill or photo is clipped to them (clip-path); the line is an
+// SVG polygon over it whose stroke keeps its width however it stretches.
+var SHAPE_POINTS = {
+  triangle: [[50, 0], [100, 100], [0, 100]],
+  rtriangle: [[0, 0], [100, 100], [0, 100]],
+  diamond: [[50, 0], [100, 50], [50, 100], [0, 50]],
+  pentagon: [[50, 0], [100, 38], [82, 100], [18, 100], [0, 38]],
+  hexagon: [[25, 0], [75, 0], [100, 50], [75, 100], [25, 100], [0, 50]],
+  octagon: [[30, 0], [70, 0], [100, 30], [100, 70], [70, 100], [30, 100], [0, 70], [0, 30]],
+  star: [[50, 0], [61, 35], [98, 35], [68, 57], [79, 91], [50, 70], [21, 91], [32, 57], [2, 35], [39, 35]],
+  arrow: [[0, 30], [60, 30], [60, 0], [100, 50], [60, 100], [60, 70], [0, 70]],
+  chevron: [[0, 0], [75, 0], [100, 50], [75, 100], [0, 100], [25, 50]],
+  parallelogram: [[25, 0], [100, 0], [75, 100], [0, 100]],
+  trapezoid: [[20, 0], [80, 0], [100, 100], [0, 100]],
+  cross: [[35, 0], [65, 0], [65, 35], [100, 35], [100, 65], [65, 65], [65, 100], [35, 100], [35, 65], [0, 65], [0, 35], [35, 35]],
+  bubble: [[0, 0], [100, 0], [100, 75], [42, 75], [20, 100], [24, 75], [0, 75]],
+  heart: (function () {
+    // The classic heart curve, sampled and fitted to the box.
+    var pts = [], i, t, x, y, minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (i = 0; i < 48; i++) {
+      t = i / 48 * 2 * Math.PI;
+      x = 16 * Math.pow(Math.sin(t), 3);
+      y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+      pts.push([x, y]);
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    return pts.map(function (p) {
+      return [Math.round((p[0] - minX) / (maxX - minX) * 1000) / 10, Math.round((p[1] - minY) / (maxY - minY) * 1000) / 10];
+    });
+  })()
+};
 var LINE_STYLES = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
 // layouts.py SHAPE_INKS: the theme's own colours, so they follow light and dark.
 var SHAPE_INKS = { ink: ['var(--fg)', 'Text colour'], muted: ['var(--muted)', 'Muted text colour'],
@@ -30,16 +68,54 @@ function shapeLook(g) {
   return Object.assign({ form: 'rect', fill_a: 100, line_w: 2, line_s: 'solid' }, g.look || {});
 }
 
+/** The fill: a colour at its opacity, over the photo when there is one (so a
+ *  colour on a photo is a tint). */
+function shapeFill(k, box) {
+  var fill = inkVar(k.fill), layers = [];
+  if (fill) {
+    var c = 'color-mix(in srgb, ' + fill + ' ' + k.fill_a + '%, transparent)';
+    layers.push(k.img ? 'linear-gradient(' + c + ', ' + c + ')' : c);
+  }
+  if (k.img && k.img.img && imageUrlOk(k.img.img)) {
+    layers.push(photoLayer(k.img, box, function () { if (box && box._repaint) { box._repaint(); } }));
+  }
+  return layers.join(', ');
+}
+
 function paintShape(art, g) {
   var k = shapeLook(g);
   var line = k.line && k.line_w ? k.line_w + 'px ' + k.line_s + ' ' + inkVar(k.line) : '';
-  art.className = 'fs-art fs-' + k.form;
+  var pts = SHAPE_POINTS[k.form];
+  art.className = 'fs-art fs-' + k.form + (pts ? ' fs-poly' : '');
   art.style.cssText = '';
+  art.innerHTML = '';
+  photoWatch(art, function () { paintShape(art, g); }, !!(k.img && k.img.zoom && k.img.zoom !== 100));
   if (k.form === 'hline') { art.style.borderTop = line || 'none'; return; }
   if (k.form === 'vline') { art.style.borderLeft = line || 'none'; return; }
-  art.style.border = line || 'none';
-  var fill = inkVar(k.fill);
-  if (fill) { art.style.background = 'color-mix(in srgb, ' + fill + ' ' + k.fill_a + '%, transparent)'; }
+  if (!pts) {
+    art.style.border = line || 'none';
+    var bg = shapeFill(k, art);
+    if (bg) { art.style.background = bg; }
+    return;
+  }
+  var poly = pts.map(function (p) { return p[0] + '% ' + p[1] + '%'; }).join(', ');
+  var fillEl = document.createElement('div');
+  fillEl.className = 'fs-fill';
+  fillEl.style.clipPath = 'polygon(' + poly + ')';
+  var bg2 = shapeFill(k, art);
+  if (bg2) { fillEl.style.background = bg2; }
+  art.appendChild(fillEl);
+  if (line) {
+    var svg = svgEl('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', class: 'fs-line', 'aria-hidden': 'true' });
+    var attrs = { points: pts.map(function (p) { return p.join(','); }).join(' '), fill: 'none',
+                  'vector-effect': 'non-scaling-stroke', 'stroke-width': k.line_w, 'stroke-linejoin': 'round' };
+    if (k.line_s === 'dashed') { attrs['stroke-dasharray'] = (k.line_w * 3) + ' ' + (k.line_w * 2); }
+    if (k.line_s === 'dotted') { attrs['stroke-dasharray'] = '0 ' + (k.line_w * 2); attrs['stroke-linecap'] = 'round'; }
+    var pg = svgEl('polygon', attrs);
+    pg.style.stroke = inkVar(k.line);
+    svg.appendChild(pg);
+    art.appendChild(svg);
+  }
 }
 
 function shapeEl(g) {
@@ -241,6 +317,44 @@ function shapePicker(anchor, g, el) {
                              function (v) { set('form', v); }));
   fillPart.push(head('Fill'));
   fillPart.push(box.appendChild(inkSwatches(k.fill, function (c) { set('fill', c); })));
+  // A photo inside the shape, placed like a background; a fill colour over
+  // it is a tint, at the fill's opacity.
+  var photoRow = document.createElement('div');
+  photoRow.className = 'fs-photo';
+  var pb = document.createElement('button');
+  pb.type = 'button';
+  pb.className = 'fs-photo-btn';
+  pb.textContent = k.img ? '🖼 Change photo…' : '🖼 Fill with a photo…';
+  pb.title = 'Put a photo inside the shape; move and zoom it there. A fill colour over it tints it.';
+  pb.addEventListener('click', function () {
+    var anchorBox = el;
+    bgPicker(anchor, k.img || null, {
+      image: true, place: true, colours: false, title: 'Photo in the shape',
+      box: function () { return [anchorBox.clientWidth, anchorBox.clientHeight]; },
+      live: function (p) { k.img = p && p.img ? p : undefined; if (!k.img) { delete k.img; } drawn(false); }
+    }, function (p) {
+      if (p && p.img) {
+        // A new photo shows as itself: a solid fill would hide it.
+        if (!k.img && k.fill && k.fill_a > 40) { delete k.fill; }
+        k.img = { img: p.img };
+        if (p.pos) { k.img.pos = p.pos; }
+        if (p.zoom) { k.img.zoom = p.zoom; }
+        if (p.fit) { k.img.fit = p.fit; }
+      } else { delete k.img; }
+      drawn(true);
+    });
+  });
+  photoRow.appendChild(pb);
+  if (k.img) {
+    var rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'fs-photo-rm';
+    rm.textContent = '×';
+    rm.title = 'Take the photo out';
+    rm.addEventListener('click', function () { delete k.img; drawn(true); rm.remove(); pb.textContent = '🖼 Fill with a photo…'; });
+    photoRow.appendChild(rm);
+  }
+  fillPart.push(box.appendChild(photoRow));
   fillPart.push(box.appendChild(slider('Opacity', k.fill_a, 100, '%',
                                        function (v) { k.fill_a = v; drawn(false); }, function () { saveFreeGroups(); })));
   head('Line');

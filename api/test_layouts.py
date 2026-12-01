@@ -115,14 +115,52 @@ class Shapes(unittest.TestCase):
         self.assertEqual(got[0]["look"], {"form": "hline", "fill_a": 100, "line_w": 2, "line_s": "solid"})
 
     def test_a_bad_shape_is_refused(self):
-        for look, z in (({"form": "star"}, -1), ({"line_s": "wavy"}, -1), ({"fill": "puce"}, -1),
+        for look, z in (({"form": "squiggle"}, -1), ({"img": "https://x.example/a.jpg"}, -1),
+                        ({"img": {"img": "http://x.example/a.jpg"}}, -1), ({"img": {"img": "https://x/a", "zoom": 50}}, -1), ({"line_s": "wavy"}, -1), ({"fill": "puce"}, -1),
                         ({"fill_a": 101}, -1), ({"line_w": 17}, -1), ({"extra": 1}, -1),
                         ({}, 0), ({}, 1.5), ({}, True), ({}, 999)):
             with self.assertRaises(ValueError, msg=(look, z)):
                 layouts.clean_free_groups([{**self.base, "look": look, "z": z}])
 
 
+    def test_more_forms_and_a_photo_fill(self):
+        for form in ("triangle", "diamond", "hexagon", "star", "arrow", "heart", "bubble"):
+            got = layouts.clean_free_groups([{**self.base, "look": {"form": form}}])
+            self.assertEqual(got[0]["look"]["form"], form)
+        got = layouts.clean_free_groups([{**self.base, "look": {
+            "form": "hexagon", "img": {"img": "api/images/" + "a" * 64, "pos": [20, 80], "zoom": 150, "c": "blue"}}}])
+        self.assertEqual(got[0]["look"]["img"], {"img": "api/images/" + "a" * 64, "pos": [20, 80], "zoom": 150},
+                         "a photo fill keeps its placement; a colour belongs to `fill`, not here")
+        got = layouts.clean_free_groups([{**self.base, "look": {"img": {"pos": [10, 10]}}}])
+        self.assertNotIn("img", got[0]["look"], "placement without a picture is nothing")
+
+
+class FreeGroupStyle(unittest.TestCase):
+    def test_a_group_title_takes_a_text_style_with_a_shadow(self):
+        g = {"id": "g1", "kind": "static", "x": 0, "y": 0, "w": 4, "h": 3, "name": "Kitchen",
+             "style": {"font": "serif", "size": 24, "colour": "#FFFFFF", "shadow": "glow"}}
+        got = layouts.clean_free_groups([g])
+        self.assertEqual(got[0]["style"], {"font": "serif", "size": 24, "colour": "#ffffff", "shadow": "glow"})
+        for bad in ({"shadow": "drop"}, {"blink": True}):
+            with self.assertRaises(ValueError, msg=bad):
+                layouts.clean_free_groups([{**g, "style": bad}])
+        self.assertNotIn("style", layouts.clean_free_groups([{**g, "style": {}}])[0])
+
+
 class Backgrounds(unittest.TestCase):
+    def test_a_picture_can_be_placed_zoomed_and_fitted(self):
+        img = "https://x.example/a.jpg"
+        self.assertEqual(layouts.clean_bg({"img": img, "pos": [10, 90], "zoom": 220, "fit": "contain"}),
+                         {"img": img, "pos": [10, 90], "zoom": 220, "fit": "contain"})
+        self.assertEqual(layouts.clean_bg({"img": img, "pos": [50, 50], "zoom": 100, "fit": "cover"}), {"img": img},
+                         "the defaults are not stored")
+        self.assertEqual(layouts.clean_bg({"c": "blue", "pos": [0, 0]}), {"c": "blue"}, "placement needs a picture")
+        for bad in ({"img": img, "pos": [101, 0]}, {"img": img, "pos": [1]}, {"img": img, "pos": [True, 1]},
+                    {"img": img, "zoom": 99}, {"img": img, "zoom": 501}, {"img": img, "fit": "stretch"}):
+            with self.assertRaises(ValueError, msg=bad):
+                layouts.clean_bg(bad)
+
+
     def test_colours_are_theme_names_or_hex(self):
         self.assertEqual(layouts.clean_colour("blue"), "blue")
         self.assertEqual(layouts.clean_colour("#A0B1C2"), "#a0b1c2")

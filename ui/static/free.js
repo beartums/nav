@@ -215,6 +215,7 @@ function groupEl(g) {
   var name = document.createElement('span');
   name.className = 'fg-name';
   name.textContent = g.name || (arranging() ? 'Untitled group' : '');
+  if (g.style) { applyTextStyle(name, g.style); head.classList.add('fg-styled'); }
   head.appendChild(name);
   el.appendChild(head);
   if (g.kind === 'dynamic') {
@@ -257,13 +258,27 @@ function groupEl(g) {
   paint.title = 'Background';
   paint.addEventListener('click', function (ev) {
     ev.stopPropagation();
-    bgPicker(paint, g.bg, { image: true, title: 'Group background' }, function (bg) {
+    bgPicker(paint, g.bg, {
+      image: true, place: true, title: 'Group background',
+      box: function () { return [el.clientWidth, el.clientHeight]; },
+      live: function (bg) { paintBg(el, bg, 16, '--card', 0.5); }
+    }, function (bg) {
       if (bg) { g.bg = bg; } else { delete g.bg; }
       paintBg(el, g.bg || null, 16, '--card', 0.5);
       saveFreeGroups();
     });
   });
   head.appendChild(paint);
+  var aa = document.createElement('button');
+  aa.type = 'button';
+  aa.className = 'fg-btn fg-style';
+  aa.textContent = 'Aa';
+  aa.title = 'Title style: font, size, colour, shadow';
+  aa.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    freeGroupStyleDialog(g, function () { render(); saveFreeGroups(); });
+  });
+  head.appendChild(aa);
   var x = document.createElement('button');
   x.type = 'button';
   x.className = 'fg-btn';
@@ -453,6 +468,7 @@ function renderFreeNarrow(items, groups) {
       var h = document.createElement('h2');
       h.className = 'cat';
       h.textContent = b.group.name;
+      if (b.group.style) { applyTextStyle(h, b.group.style); }
       out.appendChild(h);
     }
     out.appendChild(groupGrid('fg:' + b.group.id, b.members.tiles, b.members.widgets));
@@ -607,7 +623,7 @@ function acceptFreeDrops(ul) {
     } else if (def) {
       placeDefAt(def, r.x, r.y);
     } else if (fresh) {
-      widgetDesigner(null, null, { onCreate: function (id) { placeDefAt(id, r.x, r.y); } });
+      widgetDesigner(null, null, { type: takeNewType(), onCreate: function (id) { placeDefAt(id, r.x, r.y); } });
     } else if (newGroup) {
       LAYOUT.free_groups = freeGroups().concat([{ id: newGroupId(), name: 'New group', kind: 'static',
                                                    x: r.x, y: r.y, w: r.w, h: r.h }]);
