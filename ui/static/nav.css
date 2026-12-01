@@ -1112,6 +1112,28 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 .wk-row.wk-row-chips { height:auto; flex-direction:column; align-items:stretch; gap:2px; padding:0 2px; }
 .wk-row-chips .cal-chip .cal-t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
 .wk-today { margin-top:6px; }
+/* A card a day (weekCards): the day and date with the mark, the weather, the chores. */
+.wk-cards { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px; }
+.wk-card { display:flex; flex-direction:column; gap:2px; min-width:0; padding:3px 4px 4px; border-radius:8px;
+           border:1px solid var(--line); background:color-mix(in srgb, var(--fg) 2%, var(--card)); }
+.wk-card.cal-today { border-color:color-mix(in srgb, var(--series-1) 70%, transparent);
+                     background:color-mix(in srgb, var(--series-1) 9%, var(--card)); }
+.wk-card-h { display:flex; align-items:center; gap:4px; min-height:16px; }
+.wk-card-h .wk-dow { font-size:11px; color:var(--muted); }
+.wk-card-h .wk-n { font-size:12px; font-weight:600; color:var(--fg); }
+.wk-card.cal-today .wk-card-h .wk-n { background:var(--series-1); color:#fff; border-radius:999px; padding:0 5px; }
+.wk-card-mark { margin-left:auto; }
+.wk-card-wx { display:flex; align-items:center; gap:3px; font-size:11px; color:var(--fg); }
+.wk-card .cal-pchip { font-size:11px; }
+.wk-cline .cal-ic { flex:none; }
+.wk-cline .cal-t { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cal-sdname img.wk-mimg { margin-left:4px; }
+.wk-cline-2 .cal-pline { align-items:flex-start; }
+.wk-cline-2 .cal-t { white-space:normal; overflow-wrap:break-word; word-break:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:1.2; }
+.wk-card .wk-row { height:auto; justify-content:flex-start; flex-wrap:wrap; }
+img.wk-mimg { width:auto; display:inline-block; vertical-align:middle; flex:none; }
+.wk-appicon { display:inline-flex; width:15px; height:15px; flex:none; }
+.wk-appicon > * { width:15px !important; height:15px !important; font-size:9px; border-radius:3px; }
 .wk-compact .wk-day1 { height:16px; flex-direction:row; justify-content:center; gap:3px; align-items:baseline; }
 
 /* --- dashboard tabs --------------------------------------------------- */

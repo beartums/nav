@@ -100,6 +100,8 @@ class Provider:
       default   used when the field is absent
       choices   list, for "enum"
       rich      True on a "string" edited as formatted text (richtext.py cleans it)
+      image     True on a "string" that may hold a picture's URL: the designer
+                offers a picture chooser beside the box
     """
     type: str = ""
     title: str = ""

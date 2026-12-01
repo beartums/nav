@@ -197,6 +197,24 @@ function widgetDesigner(existing, placement, opts) {
         input.addEventListener('focus', function () { lastTemplate = input; });
       }
       inputs[name] = { input: input, spec: spec };
+      if (spec.image) {
+        // A picture instead of text: chosen from your uploads (or uploaded
+        // now) and kept as its URL.
+        var pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'wd-pick-img';
+        pick.textContent = 'Choose picture…';
+        pick.addEventListener('click', function () {
+          bgPicker(pick, /^(https:|api\/images\/)/.test(input.value) ? { img: input.value } : null,
+                   { image: true, colours: false, title: 'Picture' }, function (bg) {
+            input.value = bg && bg.img ? bg.img : '';
+            run();
+          });
+        });
+        lab.appendChild(input);
+        lab.appendChild(pick);
+        input.dataset.field = name;
+      }
       // A choice changes the preview at once (a layout, a size rule); typed
       // text when it's done (Enter or leaving the box).
       input.addEventListener('change', function () { if (TYPES.length) { run(); } });
@@ -208,7 +226,7 @@ function widgetDesigner(existing, placement, opts) {
         words.textContent = (spec.label || name) + (spec.required ? ' *' : '');
         lab.appendChild(input);
         lab.appendChild(words);
-      } else {
+      } else if (!spec.image) {
         lab.appendChild(input);
       }
       form.appendChild(lab);

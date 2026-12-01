@@ -1103,7 +1103,9 @@ class CombinedWeek(Provider):
         "label": {"type": "string", "label": "Headline", "default": "This week"},
         "weather": {"type": "string", "label": "Weather widget (its name)", "default": ""},
         "marks": {"type": "string", "label": "Event widgets shown as an icon (names, comma-separated)", "default": ""},
-        "mark_icon": {"type": "string", "label": "Icon for those", "default": "🏟"},
+        # An emoji, or a picture (an uploaded one or an https link; "image" puts a
+        # picture chooser beside the box in the designer).
+        "mark_icon": {"type": "string", "label": "Icon for those: an emoji, or a picture", "default": "🏟", "image": True},
         "rows": {"type": "string", "label": "Calendar widgets shown as rows (names, comma-separated)", "default": ""},
         "week_start": WEEK_START,
         "layout": {"type": "enum", "label": "Layout", "default": "auto", "choices": ["auto", *WEEK_LAYOUTS]},
@@ -1119,12 +1121,14 @@ class CombinedWeek(Provider):
         if widgets.SOURCES is None:
             raise ValueError("combined widgets need nav-api's database")
         names = lambda s: [x.strip() for x in (s or "").split(",") if x.strip()]
+        APP_OF: dict[str, str | None] = {}       # source widget -> its app, for the row's icon
 
         async def load(ref: str) -> tuple[dict[str, Any] | None, int, str]:
             src = await widgets.SOURCES(ref, who)
             if src is None:
                 return None, 0, ref
             cls, cfg, def_id = src
+            APP_OF[ref] = cls.app if isinstance(cls.app, str) and cls.app != EVERYONE else None
             return await widgets.run(cls, cfg, who), def_id, ref
 
         wx_ref = config["weather"].strip()
@@ -1143,6 +1147,7 @@ class CombinedWeek(Provider):
             "marks": [{"label": ref, "icon": config["mark_icon"] or "●", "def": d, "events": week.events_of(p, d)}
                       for p, d, ref in marks if p and not p.get("error")],
             "rows": [{"label": ((p.get("data") or {}).get("label") or ref), "def": d, "events": week.events_of(p, d),
+                      "app": APP_OF.get(ref),
                       "legend": (p.get("data") or {}).get("legend"),
                       "day_url": week.day_url((p.get("data") or {}).get("inbox_url"))}
                      for p, d, ref in rows if p and not p.get("error")]}
