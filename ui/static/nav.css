@@ -1580,3 +1580,10 @@ ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .wk-mark-pop .wk-pop-h { display:flex; align-items:center; gap:4px; }
 .wk-mark-ev { position:relative; }
 .wk-mark-ev .wk-pop-link { display:inline-block; margin-top:2px; }
+
+/* A pop-up from inside the day's pop-up (calSubPeek): the weather, a mark. */
+.wk-sub-anchor { cursor:help; border-radius:4px; }
+.wk-sub-anchor:hover, .wk-sub-anchor:focus-visible { background:color-mix(in srgb, var(--accent) 10%, transparent); outline:none; }
+.cal-day-pop.cal-sub-pop { z-index:62; }
+.cal-day-pop .wk-pop-h img.wk-mimg { margin-right:2px; }
+.wk-pop-h:has(> img.wk-mimg), .wk-pop-h:has(> .wk-mark) { justify-content:flex-start; gap:4px; }

@@ -5898,3 +5898,35 @@ test('folding: empty space above part of a thing does not hold it; only somethin
   assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], String(30 - freed + 1),
                'and what is below it follows');
 });
+
+test('the combined week: the day pop-up shows the mark\'s picture, and its weather and mark open their own pop-ups beside it', async () => {
+  const pic = 'api/images/' + 'ab'.repeat(32);
+  const { window, doc } = await boot(APPS, null, (u) => (/^api\/widgets\/6\/data/.test(u) ? { type: 'weather', shape: 'weather', data: {
+    place: 'Brooklyn', units: { temp: '°F', wind: 'mph' }, current: { temp: 41, text: 'Clear', icon: 'clear', is_day: true },
+    hourly: [], daily: [{ date: '2026-12-01', hi: 45, lo: 33, icon: 'clear', text: 'Clear', pop: 0 }] } } : null));
+  const day = window.calDay(new window.Date());
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: window.calParse(day).getDay(),
+    units: { temp: '°F' }, layout: 'week', weather_def: 6,
+    weather: { [day]: { icon: 'clear', hi: 45, lo: 33, text: 'Clear', pop: 0 } },
+    marks: [{ label: 'Barclays Center', icon: pic, events: [{ date: day, title: '7:30 PM Nets vs Knicks', url: 'https://www.ticketmaster.com/e/1' }] }],
+    rows: [] } }, { key: 'sp1', size: 'L', span: [12, 4] });
+  el.querySelector('.wk-card.cal-today').dispatchEvent(new window.Event('focus'));
+  const dayPop = doc.querySelector('.cal-day-pop');
+  const h = [...dayPop.querySelectorAll('.wk-pop-h')].find((x) => /Barclays Center/.test(x.textContent));
+  assert.equal(h.querySelector('img.wk-mimg').getAttribute('src'), pic, 'the picture, not its address');
+  assert.doesNotMatch(h.textContent, /api\/images/);
+  // The mark: its own pop-up beside the day's, which stays open.
+  h.dispatchEvent(new window.Event('focus'));
+  let sub = doc.querySelector('.cal-sub-pop');
+  assert.ok(sub && doc.body.contains(dayPop), 'both open');
+  assert.equal(sub.querySelector('a.wk-pop-link').getAttribute('href'), 'https://www.ticketmaster.com/e/1');
+  // The weather: the full weather widget, beside it.
+  dayPop.querySelector('.wk-pop-wx').dispatchEvent(new window.Event('focus'));
+  sub = doc.querySelector('.cal-sub-pop');
+  assert.equal(doc.querySelectorAll('.cal-sub-pop').length, 1, 'one at a time');
+  await settle(window, () => sub.querySelector('.wk-wx-full .wx-temp'), 'the weather widget');
+  window.calDayClose();
+  assert.equal(doc.querySelector('.cal-sub-pop'), null, 'closes with the day\'s');
+});
