@@ -16,6 +16,11 @@ import datetime as dt
 from typing import Any
 
 DAYS = 56          # fetched ahead: this week and the next seven
+
+# The venue strip's layouts (widgets-calendar.js STRIP_FIXED): auto picks one
+# from the widget's size; the rest pin one, by what it shows.
+STRIP_LAYOUTS = ("auto", "days only", "days with arrows", "name and days", "days under a small header",
+                 "days under a header", "days with times", "a row per day", "days and a list", "columns")
 DEAD = {"cancelled", "canceled", "postponed", "rescheduled"}
 
 # What kind of event, for the day's colour: [label, series 1-8]. Fixed, so a

@@ -57,6 +57,13 @@ CAL_LOOK = {
 }
 
 
+# Layouts a widget can be pinned to (the page's WX_FIXED / CHORE_FIXED): each
+# names what it shows; auto picks one from the widget's size.
+WX_LAYOUTS = ("line", "line with hours", "card", "now and hours", "big card", "now, details and hours", "full")
+CHORE_LAYOUTS = ("today, initials", "today, names", "week of initials", "small week", "week", "week with names",
+                 "a row per day", "tall week", "tall week with names")
+
+
 def cal_look(config: dict[str, Any], *extra: str) -> dict[str, Any]:
     return {k: config[k] for k in (*CAL_LOOK, *extra) if k in config}
 
@@ -406,7 +413,9 @@ class Weather(Provider):
         # auto lays out from the widget's real size (widgets-clock-weather.js);
         # the others keep to one thing: the reading, one line, a strip.
         "layout": {"type": "enum", "label": "Layout", "default": "auto",
-                   "choices": ["auto", "reading", "line", "hours", "week"]},
+                   "choices": ["auto", *WX_LAYOUTS, "reading", "hours", "week"]},
+        "peek_layout": {"type": "enum", "label": "Pop-up shows", "default": "most detail",
+                        "choices": ["most detail", *WX_LAYOUTS]},
     }
 
     async def fetch(self, config: dict[str, Any], who: str) -> dict[str, Any]:
@@ -433,6 +442,7 @@ class Weather(Provider):
                 r.raise_for_status()
         out = weather.payload(r.json(), config.get("label") or name, config["units"])
         out["layout"] = config.get("layout", "auto")
+        out["peek_layout"] = config.get("peek_layout", "most detail")
         return out
 
 
@@ -833,6 +843,11 @@ class ChoreboardCalendar(Provider):
         # in this order, then the rest: "name" puts who before which chore.
         "first": {"type": "enum", "label": "When space is short, show first", "default": "name",
                   "choices": ["name", "chore"]},
+        # The week view's layout: auto picks one by size (widgets-calendar.js CHORE_FIXED).
+        "layout": {"type": "enum", "label": "Layout", "default": "auto",
+                   "choices": ["auto", *CHORE_LAYOUTS]},
+        "peek_layout": {"type": "enum", "label": "Pop-up shows", "default": "most detail",
+                        "choices": ["most detail", *CHORE_LAYOUTS]},
         **CAL_LOOK,
     }
 
@@ -881,7 +896,8 @@ class ChoreboardCalendar(Provider):
                 e["can"], e["cannot"] = [], {}
         out = media.calendar([events], config["label"], config["view"], [], (start, end))
         out["week_start"] = WEEKDAYS.index(config["week_start"])
-        out["look"] = cal_look(config, "first")
+        out["look"] = cal_look(config, "first", "layout")
+        out["peek_layout"] = config.get("peek_layout", "most detail")
         public = creds.resolve("choreboard")[2]
         # Links into Choreboard while acting as someone keep acting as them
         # there (?act_as=<id>; Choreboard checks the viewer is an admin).
@@ -1002,6 +1018,12 @@ class VenueEvents(Provider):
         # Ticketmaster drops events once they've happened; nav keeps what it saw.
         "history_weeks": {"type": "enum", "label": "Weeks back you can step (nav keeps what it saw)",
                           "default": "8", "choices": ["0", "4", "8", "12", "26"]},
+        # auto: picked from the widget's real size (widgets-calendar.js calStrip);
+        # anything else: that layout at every size.
+        "layout": {"type": "enum", "label": "Layout", "default": "auto",
+                   "choices": list(ticketmaster.STRIP_LAYOUTS)},
+        "peek_layout": {"type": "enum", "label": "Pop-up shows", "default": "most detail",
+                        "choices": ["most detail", *ticketmaster.STRIP_LAYOUTS[1:]]},
     }
     presets = [{"title": "Barclays Center", "config": {"label": "Barclays Center", "venue": "Barclays Center",
                                                        "week_start": "sunday"}}]
@@ -1058,6 +1080,7 @@ class VenueEvents(Provider):
             except Exception as exc:  # noqa: BLE001 -- the history is extra; the listing still shows
                 warnings.append(f"history: {type(exc).__name__}")
         return {"label": config["label"], "view": "week", "events": evs, "warnings": warnings,
+                "layout": config.get("layout", "auto"), "peek_layout": config.get("peek_layout", "most detail"),
                 "range": [first, last], "strip": True, "week_start": start, "legend": ticketmaster.legend(evs)}
 
 

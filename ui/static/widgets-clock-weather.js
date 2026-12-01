@@ -528,6 +528,15 @@ function wxDaily(d) {
 }
 
 var WX_SPANS = { XS: [2, 2], S: [4, 2], M: [4, 4], L: [8, 6], XL: [12, 6], W: [24, 2] };
+// The definition's Layout (providers.Weather) -> width x height, as the venue
+// strip (STRIP_W / STRIP_H in widgets-calendar.js) picks them by size.
+//              short width       medium width      long width
+//   short      line              line              line with hours
+//   medium     card              now and hours     now and hours (wide)
+//   tall       big card          now, details,     full: details, hours
+//                                hours             charted, the week
+var WX_FIXED = { 'line': 'ms', 'line with hours': 'ls', 'card': 'sm', 'reading': 'sm', 'now and hours': 'mm',
+                 'big card': 'st', 'now, details and hours': 'mt', 'full': 'lt' };
 var WX_SLOT = 75;                  // one strip column: two per three grid columns
 
 /** Weather lays out from the cells it really has, not the size's name:
@@ -551,18 +560,33 @@ function renderWeather(el, d, opts) {
     c = Math.max(1, Math.round((room.w + 38) / 63));
     r = Math.max(1, Math.round((room.h + 34) / 43));
   }
-  // The definition's Layout: one thing, whatever the size -- or (auto) the
-  // most that fits.
+  // The layout: the definition's, or (auto) one of nine from the real room --
+  // short / medium / long width by short / medium / tall height (WX_GRID).
   var layout = d.layout || 'auto';
-  if (layout === 'line' || (layout === 'auto' && room && room.h < 40)) { wxLine(el, d, room); return; }
-  if (layout === 'reading' || (layout === 'auto' && c < 4)) { wxCard(el, d, c, r, room); return; }
   if ((layout === 'hours' || layout === 'week') && sp) {
+    // Older pins: a strip that starts on the hours or the week.
     try { localStorage.setItem('nav.wx.' + (opts.key || 'preview'), layout === 'week' ? 'daily' : 'hourly'); } catch (e) { /* none */ }
     wxForecast(el, d, opts, room, c >= 8 && r <= 3 ? 'wide' : r <= 2 ? 'narrow' : r === 3 ? 'stack' : 'tall');
     return;
   }
-  if (r <= 3) { wxForecast(el, d, opts, room, c >= 8 ? 'wide' : r === 2 ? 'narrow' : 'stack'); return; }
-  if (c < 8 || r < 6) { wxForecast(el, d, opts, room, 'tall'); return; }
+  if (sp) {
+    var code = WX_FIXED[layout];
+    if (!code) {
+      code = (room.w < STRIP_W[0] ? 's' : room.w < STRIP_W[1] ? 'm' : 'l') +
+             (sp[1] <= 1 || room.h < STRIP_H[0] ? 's' : room.h < STRIP_H[1] ? 'm' : 't');
+    }
+    el.dataset.wxLayout = code;
+    if (code[1] === 's') { wxLine(el, d, room, code[0] === 'l'); return; }
+    if (code === 'sm') { wxCard(el, d, c, 2, room); return; }
+    if (code === 'mm' || code === 'lm') { wxForecast(el, d, opts, room, 'wide'); return; }
+    if (code === 'st') {
+      wxCard(el, d, c, 3, room);
+      if (room.h >= 160) { el.appendChild(wxDetails(d, true)); }
+      if (room.h >= 260) { el.appendChild(wxDaily(d)); }      // tall enough for the week
+      return;
+    }
+    if (code === 'mt') { wxForecast(el, d, opts, room, 'tall'); return; }
+  }
   // 8x6 and up, and the full view: now, the next hours, the week.
   el.appendChild(div('w-label', d.place));
   el.appendChild(wxNow(d, true));
@@ -571,17 +595,19 @@ function renderWeather(el, d, opts) {
   left.appendChild(wxDetails(d));
   // Columns that fit their labels: at three-hour steps under 12 wide (half
   // the widget each), hourly in the hover view.
-  left.appendChild(wxHourly(d, c < 12 ? 6 : 8, true, sp ? 3 : 1));
+  // Short of the full height: no chart, and as many days as fit (22px each).
+  var roomy = !room || room.h >= 300;
+  left.appendChild(wxHourly(d, c < 12 ? 6 : 8, roomy, sp ? 3 : 1));
   body.appendChild(left);
   var right = div('wx-col');
-  right.appendChild(wxDaily(d));
+  right.appendChild(wxDaily(roomy ? d : Object.assign({}, d, { daily: d.daily.slice(0, Math.max(2, Math.floor((room.h - 95) / 22))) })));
   body.appendChild(right);
   el.appendChild(body);
 }
 
 /** One line, for a widget one row high: the icon and temperature, then the
  *  conditions, the day's range and the place as the width allows. */
-function wxLine(el, d, room) {
+function wxLine(el, d, room, hours) {
   var cur = d.current, t = d.daily[0] || {};
   var range = t.hi != null ? wxTemp(t.hi) + ' / ' + wxTemp(t.lo) : '';
   var w = room ? room.w : 400, h = room ? room.h : 24;
@@ -595,13 +621,27 @@ function wxLine(el, d, room) {
   line.appendChild(temp);
   // Each further piece only where its text fits (about 0.55em a character).
   var used = px * 1.1 + px * 2 + 12, em = parseFloat(line.style.fontSize) * 0.55;
-  [cur.text, range, d.place].forEach(function (s) {
+  [cur.text, range].concat(hours ? [] : [d.place]).forEach(function (s) {
     if (!s) { return; }
     var need = s.length * em + 14;
     if (used + need > w) { return; }
     used += need;
     line.appendChild(div('wx-cond', s));
   });
+  // Long: the next hours, every third, as far as the width goes.
+  if (hours) {
+    (d.hourly || []).filter(function (h, i) { return i > 0 && i % 3 === 0; }).forEach(function (h) {
+      var need = 8 * em + px + 14;
+      if (used + need > w) { return; }
+      used += need;
+      var hc = div('wx-lhour');
+      hc.title = wxHour(h.t) + ': ' + wxTemp(h.temp) + ', ' + h.text;
+      hc.appendChild(div('wx-cond', wxHour(h.t)));
+      hc.appendChild(wxIcon(h.icon, h.is_day, Math.round(px * 0.8)));
+      hc.appendChild(div('wx-lhour-t', wxTemp(h.temp)));
+      line.appendChild(hc);
+    });
+  }
   el.appendChild(line);
 }
 

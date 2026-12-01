@@ -447,6 +447,19 @@ function renderCalendar(el, d, o) {
   el.classList.remove('w-tight');      // measured at the normal padding; tight is decided below
   var room = cellRoom(o, CAL_SPANS, el);
   var look = d.look || {};
+  // People's calendars (choreboard) in the week view: one of nine layouts,
+  // by size or pinned (CHORE_FIXED) -- the short and the narrow-and-tall ones
+  // drawn here, the rest by the ordinary week below.
+  var chores = d.events.some(function (e) { return e.initial; }) || (Array.isArray(d.legend) && d.legend.length && d.legend[0].id != null);
+  var clay = null;
+  if (chores && mode === 'week' && o.size) {
+    clay = CHORE_FIXED[look.layout] || calStripSize(room, o.span).w + calStripSize(room, o.span).h;
+    el.dataset.calLayout = clay;
+    if (clay[1] === 's' || clay === 'st') {
+      calChoreCompact(el, d, o, clay, room);
+      return;
+    }
+  }
   // Small: the widget's own padding comes down, and what it frees goes to the days.
   var tight = !!o.size && (room.h < 140 || room.w < 300);
   el.classList.toggle('w-tight', tight);
@@ -498,7 +511,7 @@ function renderCalendar(el, d, o) {
     head.appendChild(bell);
   }
   if (d.acting_as || d.can_act_as) { head.appendChild(calActAs(d, CAL_RENDER.defId)); }
-  if (!agenda && look.legend !== false) {
+  if (!agenda && look.legend !== false && !(clay && clay[0] === 's')) {
     var legend = div('cal-legend');
     // The payload's own legend (choreboard: one entry per person), else the kinds present.
     var keyItems = Array.isArray(d.legend) && d.legend.length
@@ -627,7 +640,14 @@ function calPillCell(day, evs, today) {
 var STRIP_W = [260, 520];   // px of room: short | medium | long
 var STRIP_H = [44, 120];    // px of room: short | medium | tall
 
-function calStripSize(room, span) {
+// The definition's Layout (ticketmaster.STRIP_LAYOUTS) -> width x height.
+var STRIP_FIXED = { 'days only': 'ss', 'days with arrows': 'ms', 'name and days': 'ls',
+                    'days under a small header': 'sm', 'days under a header': 'mm', 'days with times': 'lm',
+                    'a row per day': 'st', 'days and a list': 'mt', 'columns': 'lt' };
+
+function calStripSize(room, span, layout) {
+  var fixed = STRIP_FIXED[layout];
+  if (fixed) { return { w: fixed[0], h: fixed[1] }; }
   var w = room.w < STRIP_W[0] ? 's' : room.w < STRIP_W[1] ? 'm' : 'l';
   var h = (span && span[1] <= 1) || room.h < STRIP_H[0] ? 's' : room.h < STRIP_H[1] ? 'm' : 't';
   return { w: w, h: h };
@@ -647,7 +667,7 @@ function calStrip(el, d, o) {
   });
   function redraw() { el.innerHTML = ''; calStrip(el, d, o); }
   var room = cellRoom(o, { S: [4, 2], M: [4, 4], L: [8, 4], XL: [12, 8], W: [24, 2] }, el);
-  var sz = calStripSize(room, o.span);
+  var sz = calStripSize(room, o.span, d.layout);
   el.classList.add('cal-strip-w');
   ['ss', 'sm', 'st', 'ms', 'mm', 'mt', 'ls', 'lm', 'lt'].forEach(function (c) { el.classList.remove('cal-strip-' + c); });
   el.classList.add('cal-strip-' + sz.w + sz.h);
@@ -821,6 +841,93 @@ function calNav(mode, step, sp, today, agenda, d, go, roomW) {
                       calCovered(d, calSpan(mode, step + 1, today), today)));
   if (step !== 0) { nav.appendChild(btn('Today', 'Back to today', 0, true)); }
   return nav;
+}
+
+/* --- people's calendars at small sizes -----------------------------------------
+ * The definition's Layout (providers.ChoreboardCalendar) -> width x height:
+ *              short width         medium width        long width
+ *   short      today: initials     today: names        the week: initials
+ *   medium     small week          week                week with names
+ *   tall       a row per day       week (tall)         week (tall, names)
+ * The short ones and "a row per day" are drawn here; the rest are the week. */
+var CHORE_FIXED = { 'today, initials': 'ss', 'today, names': 'ms', 'week of initials': 'ls',
+                    'small week': 'sm', 'week': 'mm', 'week with names': 'lm',
+                    'a row per day': 'st', 'tall week': 'mt', 'tall week with names': 'lt' };
+
+function calChoreCompact(el, d, o, clay, room) {
+  CAL_RENDER = { defId: String(o.key || '').replace(/^def/, ''), d: d };
+  var today = calDay(new Date());
+  var byDay = {};
+  d.events.forEach(function (e) { var k = calWhen(e); if (k) { (byDay[k] = byDay[k] || []).push(e); } });
+  var who = (d.legend || []).map(function (l) { return l.label; }).join(', ');
+  el.title = (d.label || '') + (who ? ' — ' + who : '');
+  if (clay === 'ss' || clay === 'ms') {
+    // Today, on one line: who has what, as much as fits.
+    var evs = byDay[today] || [];
+    var line = div('cal-cline');
+    if (clay === 'ms') { line.appendChild(div('cal-cline-h', 'Today')); }
+    var level = clay === 'ss' ? 2 : 3;
+    var per = clay === 'ss' ? 36 : 84;
+    var fit = Math.max(1, Math.floor((room.w - (clay === 'ms' ? 46 : 0)) / per));
+    evs.slice(0, evs.length > fit ? fit - 1 : fit).forEach(function (e) { line.appendChild(calPersonChip(e, level, false)); });
+    if (evs.length > fit) { line.appendChild(div('cal-more', '+' + (evs.length - fit + 1))); }
+    if (!evs.length) { line.appendChild(div('w-sub', 'Nothing today')); }
+    if (evs.length) { calDayPeek(line, today, evs, today); }
+    el.appendChild(line);
+    return;
+  }
+  var first = calWeekStart(d);
+  var start = calAdd(today, -((calParse(today).getDay() - first + 7) % 7));
+  if (clay === 'ls') {
+    // The week on one line: each day, and the initials of who has something.
+    var row = div('cal-cweek');
+    if (d.label) { row.appendChild(div('w-label', d.label)); }
+    var days = div('cal-cdays');
+    for (var i = 0; i < 7; i++) {
+      var day = calAdd(start, i), dv = byDay[day] || [];
+      var cell = div('cal-cday' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : ''));
+      cell.appendChild(div('cal-sn', String(calParse(day).getDate())));
+      var ini = div('cal-cinits');
+      dv.slice(0, 3).forEach(function (e) {
+        var b = document.createElement('i');
+        b.className = 'cal-init' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : '');
+        b.style.background = calColor(e);
+        b.textContent = e.initial || '?';
+        ini.appendChild(b);
+      });
+      if (dv.length > 3) { ini.appendChild(div('cal-more', '+' + (dv.length - 3))); }
+      cell.appendChild(ini);
+      if (dv.length) { calDayPeek(cell, day, dv, today); }
+      days.appendChild(cell);
+    }
+    row.appendChild(days);
+    el.appendChild(row);
+    return;
+  }
+  // 'st': a row per day -- the day, then who has what.
+  var head = div('cal-head');
+  if (d.label) { head.appendChild(div('w-label', d.label)); }
+  el.appendChild(head);
+  var list = div('cal-sdays');
+  // Chips a day: as many lines as its share of the height holds (18px a line),
+  // as many across as fit (~70px a chip); the rest as "+N".
+  var lines = Math.max(1, Math.floor((room.h - 28) / 7 / 18));
+  var across = Math.max(1, Math.floor((room.w - 60) / 70));
+  var lv = calLevel(room.w - 56);
+  for (var j = 0; j < 7; j++) {
+    var dj = calAdd(start, j), ej = byDay[dj] || [];
+    var r = div('cal-sdrow' + (dj === today ? ' cal-today' : '') + (dj < today ? ' cal-past' : ''));
+    r.appendChild(div('cal-sdname', calName(dj, today, false)));
+    var what = div('cal-sdwhat cal-sdpeople');
+    var cap = lines * across;
+    var fitJ = ej.length > cap ? Math.max(1, cap - 1) : ej.length;
+    ej.slice(0, fitJ).forEach(function (e) { what.appendChild(calPersonChip(e, Math.min(lv, 3), false)); });
+    if (ej.length > fitJ) { what.appendChild(div('cal-more', '+' + (ej.length - fitJ))); }
+    r.appendChild(what);
+    if (ej.length) { calDayPeek(r, dj, ej, today); }
+    list.appendChild(r);
+  }
+  el.appendChild(list);
 }
 
 /* --- another view on hover ----------------------------------------------------

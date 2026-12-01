@@ -669,6 +669,8 @@ fieldset.conn-add #conn-add-btn { justify-self:start; }
   .conn-back { display:inline-block; }
 }
 #wd-preview { margin-top:10px; }
+.wd-preview-box { max-width:100%; overflow:auto; }
+.wd-preview-box > .widget { height:100%; box-sizing:border-box; }
 
 /* Placed widgets lead their group. A chart takes two columns where there is
    room for two; on a phone everything is one column. */
@@ -852,6 +854,9 @@ ul.ugrid > li.widget-cell.shape-clock.size-XS .c-label { font-size:11px; }
 .wx-line { display:flex; align-items:center; gap:6px; height:100%; min-width:0; white-space:nowrap; overflow:hidden; }
 .wx-line .wx-temp { line-height:1; }
 .wx-line .wx-cond { font-size:inherit; }
+.wx-lhour { display:inline-flex; align-items:center; gap:3px; padding-left:8px; border-left:1px solid var(--line); }
+.wx-lhour .wx-cond { font-size:.85em; }
+.wx-lhour-t { font-weight:600; font-variant-numeric:tabular-nums; }
 .wx-xs .wx-temp { font-size:20px; }
 .wx-now { display:flex; align-items:center; gap:10px; }
 .wx-now-txt { min-width:0; }
@@ -1037,6 +1042,17 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 /* Long x medium: weekday and date on one line, the time under them. */
 .cal-strip-lm .cal-sday { display:grid; grid-template-columns:auto auto; justify-content:center; align-items:baseline; column-gap:4px; }
 .cal-strip-lm .cal-stime { grid-column:1 / -1; text-align:center; }
+/* People's calendars, small (calChoreCompact). */
+.cal-cline { display:flex; align-items:center; gap:4px; height:100%; min-width:0; overflow:hidden; white-space:nowrap; }
+.cal-cline-h { font-size:12px; font-weight:600; margin-right:2px; }
+.cal-cline .cal-pchip { flex:0 1 auto; min-width:0; }
+.cal-cweek { display:flex; align-items:center; gap:8px; height:100%; min-width:0; }
+.cal-cweek > .w-label { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:25%; }
+.cal-cdays { flex:1 1 auto; display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:3px; min-width:0; }
+.cal-cday { display:flex; align-items:center; gap:3px; justify-content:center; border-radius:6px; padding:1px 2px; min-width:0; }
+.cal-cday.cal-today { background:color-mix(in srgb, var(--series-1) 14%, transparent); }
+.cal-cinits { display:flex; gap:1px; min-width:0; overflow:hidden; }
+.cal-sdpeople { flex-direction:row; flex-wrap:wrap; gap:2px; }
 .cal-slist { display:flex; flex-direction:column; gap:2px; margin-top:6px; }
 .cal-slrow { display:grid; grid-template-columns:3.6em minmax(0, 1fr); gap:6px; align-items:center; }
 .cal-sldate { font-size:11px; color:var(--muted); white-space:nowrap; }
@@ -1142,6 +1158,12 @@ ul.ugrid.free > li.fgroup { display:flex; flex-direction:column; gap:10px; min-w
 ul.ugrid.free > li.fg-static { pointer-events:none; }
 ul.ugrid.free > li.fg-static > .fg-title, ul.ugrid.free > li.fg-static > .resize-handle { pointer-events:auto; }
 ul.ugrid.free > li:not(.fgroup):not(.free-ghost):not(.fshape) { z-index:2; }
+/* The tile under the pointer (or focus) above its neighbours: a small tile's
+   description pops out of it, and at the same level the tiles after it in the
+   page painted over that pop-up. A growing group lifts with its member. */
+ul.ugrid.free > li:not(.fgroup):not(.free-ghost):not(.fshape):is(:hover, :focus-within),
+ul.ugrid.free > li.fg-dynamic:is(:hover, :focus-within) { z-index:8; }
+ul.ugrid > li:is(:hover, :focus-within) { z-index:8; }
 /* Shapes (shapes.js): the layers bottom to top are group frames (0), shapes
    behind (1), tiles and widgets (2), shapes in front (3); page order within. */
 ul.ugrid.free { isolation:isolate; }
