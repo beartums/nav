@@ -2534,16 +2534,16 @@ test('combined week: weather, a mark, rows of dots and initials; the day popover
            { label: 'Chores', day_url: 'https://cb.example/calendar?date=',
              events: [{ date: today, title: '🐕 Walk the dog', initial: 'T', series: 2, who: 'Toby', name: 'Walk the dog' }] }],
     range: [window.calAdd(sunday, -7), window.calAdd(sunday, 20)] } }, { key: 'def12', size: 'L', span: [8, 4] });
-  const cols = [...el.querySelectorAll('.wk-col')];
-  assert.equal(cols.length, 7);
-  const t = cols[window.calParse(today).getDay()];
+  // A card a day: the day and date with the mark beside it, the weather, then the rows.
+  const cards = [...el.querySelectorAll('.wk-card')];
+  assert.equal(cards.length, 7);
+  const t = cards[window.calParse(today).getDay()];
   assert.ok(t.classList.contains('cal-today'));
-  assert.equal(t.querySelector('.wk-t').textContent, '64/51');
-  assert.equal(t.querySelector('.wk-mark').textContent, '🏟');
+  assert.equal(t.querySelector('.wk-card-h .wk-card-mark').textContent, '🏟', 'the mark beside the date, not a row');
+  assert.equal(t.querySelector('.wk-card-wx .wk-t').textContent, '64/51');
   const rows = t.querySelectorAll('.wk-row');
   assert.equal(rows[0].querySelectorAll('.cal-dot').length, 2, 'releases as dots');
-  assert.equal(rows[1].querySelector('.wk-init').textContent, 'T', 'chores as initials');
-  assert.deepEqual([...el.querySelectorAll('.wk-labels .wk-l')].map((x) => x.textContent).filter(Boolean), ['Coming up', 'Chores']);
+  assert.equal(rows[1].querySelector('.wk-init').textContent, 'T', 'medium height: chores as initials');
   t.dispatchEvent(new window.Event('focus'));
   const pop = doc.querySelector('.cal-day-pop');
   assert.match(pop.textContent, /Clear · 64°F \/ 51°F · 10% rain/);
@@ -2552,7 +2552,7 @@ test('combined week: weather, a mark, rows of dots and initials; the day popover
   assert.equal(pop.querySelector('.wk-pop-link').getAttribute('href'), 'https://cb.example/calendar?date=' + today);
   window.calDayClose();
   el.querySelector('[aria-label="Next week"]').click();
-  assert.equal(el.querySelector('.wk-col .wk-n').textContent, String(window.calParse(window.calAdd(sunday, 7)).getDate()));
+  assert.equal(el.querySelector('.wk-card .wk-n').textContent, String(window.calParse(window.calAdd(sunday, 7)).getDate()));
 });
 
 test('choreboard widget without actions: chips are not buttons', async () => {
@@ -5521,7 +5521,7 @@ test('the venue strip has a layout for each of short / medium / long width by sh
     return el;
   };
   // span -> room (jsdom estimates): w = 63c - 38, h = 43r - 34; one row is short.
-  const want = { 'ss': [3, 1], 'ms': [6, 1], 'ls': [12, 1], 'sm': [3, 2], 'mm': [6, 2], 'lm': [12, 2],
+  const want = { 'ss': [3, 1], 'ms': [6, 1], 'ls': [12, 1], 'sm': [3, 3], 'mm': [6, 3], 'lm': [12, 3],
                  'st': [3, 6], 'mt': [6, 6], 'lt': [12, 6] };
   for (const [lay, span] of Object.entries(want)) {
     assert.ok(at(span).classList.contains('cal-strip-' + lay), lay + ' at ' + span);
@@ -5531,9 +5531,9 @@ test('the venue strip has a layout for each of short / medium / long width by sh
   assert.equal(at([6, 1]).querySelectorAll('.cal-sline > button').length, 2);
   assert.ok(at([12, 1]).querySelector('.cal-sline > .w-label'));
   // Medium: a short width keeps the arrows and drops the range.
-  assert.equal(at([3, 2]).querySelector('.cal-month-name'), null, 'no room for the range: arrows only');
-  assert.ok(at([6, 2]).querySelector('.cal-month-name'));
-  assert.match(at([12, 2]).querySelectorAll('.cal-stime')[3].textContent, /^7:30PM \+1$/, 'long: the first time, and how many more');
+  assert.equal(at([3, 3]).querySelector('.cal-month-name'), null, 'no room for the range: arrows only');
+  assert.ok(at([6, 3]).querySelector('.cal-month-name'));
+  assert.match(at([12, 3]).querySelectorAll('.cal-stime')[3].textContent, /^7:30PM \+1$/, 'long: the first time, and how many more');
   // Tall: a row per day / the week's list / seven columns of events.
   assert.equal(at([3, 6]).querySelectorAll('.cal-sdrow').length, 7);
   assert.deepEqual([...at([6, 6]).querySelectorAll('.cal-slist .cal-t')].map((t) => t.textContent),
@@ -5608,4 +5608,61 @@ test('changing a choice in the designer re-runs the preview', async () => {
   sel.dispatchEvent(new window.Event('change'));
   await settle(window, () => doc.querySelector('#wd-preview .wx-card'), 'previewed as the pinned layout');
   assert.equal(previews, 1, 'one preview, no click needed');
+});
+
+test('a widget drawn before its cell is on the page redraws once from the room it really has', async () => {
+  const { window, doc } = await boot();
+  const src = window.fillWidget.toString();
+  assert.match(src, /_measured = /, 'a draw records whether it could measure');
+  // jsdom has no layout or ResizeObserver: check the decision itself.
+  const body = doc.createElement('div');
+  window.WIDGET_DATA[77] = { payload: { type: 'clock', shape: 'clock', data: { zones: [{ label: '', tz: null }], style: 'digital', date: true } } };
+  window.fillWidget(body, 77);
+  assert.equal(body._measured, false, 'off the page: a guess, to be redrawn when laid out');
+});
+
+test('the combined week has nine layouts by size, its height bands from what it shows; pinnable; pops up as the big week', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const data = { label: 'This week', week_start: 0, units: { temp: '°F' },
+    weather: { [today]: { icon: 'clear', hi: 64, lo: 51, text: 'Clear' } },
+    marks: [{ label: 'Barclays Center', icon: '🏟', events: [{ date: today, title: '7:30 PM Nets vs Knicks' }] }],
+    rows: [{ label: 'Chores', events: [{ date: today, title: 'Bins', initial: 'C', series: 3, who: 'Cara', name: 'Bins' }] }] };
+  const at = (span, layout) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { ...data, layout } }, { key: 'wk' + span + layout, size: 'L', span });
+    return el;
+  };
+  assert.equal(at([3, 1]).dataset.wkLayout, 'ss');
+  assert.match(at([3, 1]).querySelector('.wk-line').textContent, /64\/51.*🏟/, 'today: weather, the mark, who');
+  assert.ok(at([6, 1]).querySelector('.cal-cline-h'), 'medium: says Today, and names things');
+  assert.equal(at([12, 1]).querySelectorAll('.wk-sday').length, 7, 'long: the week as a strip');
+  assert.equal(at([3, 6]).querySelectorAll('.wk-drow').length, 7, 'tall and narrow: a row per day');
+  assert.ok(at([6, 6]).querySelector('.wk-card .cal-pchip'), 'tall: a card a day, a line per chore');
+  assert.equal(at([12, 6]).querySelector('.wk-card .wk-cline .cal-t').textContent, 'Bins', 'tall and long: a line per chore, by its name');
+  assert.equal(at([12, 1], 'big week').dataset.wkLayout, 'lt', 'pinned');
+  assert.equal(window.peekLayout({ shape: 'week', data: {} }), 'big week');
+});
+
+test('a chore\'s initial says whether it is done, to do, missed or skipped -- no room needed for a tick', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date()), past = window.calAdd(today, -2), next = window.calAdd(today, 2);
+  const st = (e) => { const el = doc.createElement('i'); window.choreMark(el, { initial: 'T', who: 'Toby', name: 'Bins', series: 1, ...e }); return el; };
+  assert.ok(st({ date: past, done: true }).classList.contains('cs-done'));
+  assert.ok(st({ date: past }).classList.contains('cs-missed'), 'a day gone by, not done: missed');
+  assert.ok(st({ date: next }).classList.contains('cs-todo'));
+  assert.ok(st({ date: today }).classList.contains('cs-todo'), 'today, not done yet: to do');
+  assert.ok(st({ date: past, struck: true }).classList.contains('cs-struck'), 'skipped');
+  assert.match(st({ date: past }).title, /Toby — Bins: missed/);
+  // The combined week's chore lines carry it, and a name only wraps between words.
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0, layout: 'big week',
+    rows: [{ label: 'Chores', events: [{ date: today, title: 'x', initial: 'T', series: 1, who: 'Toby', name: 'Supercalifragilistic', done: true }] }] } },
+    { key: 'cs1', size: 'L', span: [8, 6] });
+  const line = el.querySelector('.wk-cline');
+  assert.ok(line.querySelector('.cal-init.cs-done'));
+  assert.ok(!line.classList.contains('wk-cline-2'), 'a word too long for the line: one line and an ellipsis, not a broken word');
+  assert.equal(line.querySelector('.cal-t').textContent, 'Supercalifragilistic', 'no ✓ in the name: the initial has it');
 });

@@ -1043,6 +1043,9 @@ async def image_uses(conn: Any, sha: str) -> list[str]:
     rows = await (await conn.execute(
         "SELECT slug FROM admin_overrides WHERE fields::text LIKE %s", (f"%{sha}%",))).fetchall()
     out += [f"the tile '{r['slug']}' (site-wide)" for r in rows]
+    rows = await (await conn.execute(
+        "SELECT title FROM widget_defs WHERE config::text LIKE %s", (f"%{sha}%",))).fetchall()
+    out += [f"the widget '{r['title']}'" for r in rows]
     return out
 
 

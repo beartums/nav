@@ -139,6 +139,32 @@ var CAL_CHIP_MIN_W = 64;    // px of cell: narrower and a title is three letters
 
 var CAL_MAX_INITIALS = 5;   // then "+N": the day's popover has them all
 
+/* --- whether a chore is done, at the size of an initial -----------------------
+ * There may be no room for a ✓ or a word, so the initial itself says it:
+ *   done     filled in the person's colour, with a small green tick
+ *   to do    a hollow ring in the person's colour (today and ahead)
+ *   missed   hollow with a red dashed ring (a day gone by, not done)
+ *   skipped  struck through and faded (choreboard's `struck`)
+ * Said in words on hover too. */
+var CHORE_STATE_WORD = { done: 'done', todo: 'to do', missed: 'missed', struck: 'skipped' };
+
+function choreState(e) {
+  if (e.struck) { return 'struck'; }
+  if (e.done) { return 'done'; }
+  var day = calWhen(e);
+  return day && day < calDay(new Date()) ? 'missed' : 'todo';
+}
+
+/** Mark an initial with its chore's state (class cs-*, --cal-c, a hover word). */
+function choreMark(el, e) {
+  var st = choreState(e);
+  el.classList.add('cs-' + st);
+  el.style.setProperty('--cal-c', calColor(e));
+  var word = CHORE_STATE_WORD[st];
+  if (!el.title) { el.title = (e.who || e.initial || '') + ' — ' + (e.name || e.title || '') + ': ' + word; }
+  return el;
+}
+
 /* Events that name a person (choreboard) are drawn as one chip whose parts
  * appear in priority order as width allows: the person's initial, then the
  * chore's icon, then the person's name, then the chore's name. Widths are px
@@ -180,6 +206,7 @@ function calPersonChip(e, level, withDetail) {
   init.className = 'cal-init';
   init.style.background = calColor(e);
   init.textContent = e.initial || '?';
+  choreMark(init, e);
   line.appendChild(init);
   // After the initial, the definition's "When space is short, show first":
   // the person's name (default) or the chore's icon; then the other; then the
@@ -191,7 +218,7 @@ function calPersonChip(e, level, withDetail) {
   var ic = level >= (nameFirst ? 3 : 2) && e.icon ? div('cal-ic', e.icon) : null;
   if (ic) { line.appendChild(ic); }
   if (who) { line.appendChild(who); }
-  if (level >= 4) { line.appendChild(div('cal-t', (e.done ? '✓ ' : '') + (e.name || e.title || ''))); }
+  if (level >= 4) { line.appendChild(div('cal-t', e.name || e.title || '')); }    // done: the tick is on the initial
   c.appendChild(line);
   if (withDetail && e.detail) { c.appendChild(div('cal-s', e.detail)); }
   return c;
@@ -215,9 +242,10 @@ function calKindDots(evs, day) {
     var row = div('cal-dots cal-inits');
     evs.slice(0, CAL_MAX_INITIALS).forEach(function (e) {
       var b = document.createElement('i');
-      b.className = 'cal-init' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : '');
+      b.className = 'cal-init' + (e.struck ? ' cal-struck' : '');
       b.style.background = calColor(e);
       b.textContent = e.initial || '?';
+      choreMark(b, e);
       row.appendChild(b);
     });
     if (evs.length > CAL_MAX_INITIALS) { row.appendChild(div('cal-more', '+' + (evs.length - CAL_MAX_INITIALS))); }
@@ -453,7 +481,8 @@ function renderCalendar(el, d, o) {
   var chores = d.events.some(function (e) { return e.initial; }) || (Array.isArray(d.legend) && d.legend.length && d.legend[0].id != null);
   var clay = null;
   if (chores && mode === 'week' && o.size) {
-    clay = CHORE_FIXED[look.layout] || calStripSize(room, o.span).w + calStripSize(room, o.span).h;
+    var csz = calStripSize(room, o.span, null, CHORE_H);
+    clay = CHORE_FIXED[look.layout] || csz.w + csz.h;
     el.dataset.calLayout = clay;
     if (clay[1] === 's' || clay === 'st') {
       calChoreCompact(el, d, o, clay, room);
@@ -638,18 +667,23 @@ function calPillCell(day, evs, today) {
  *  arrows. ‹ › step a week while the data covers it. Hover or focus a day
  *  for what and when. */
 var STRIP_W = [260, 520];   // px of room: short | medium | long
-var STRIP_H = [44, 120];    // px of room: short | medium | tall
+// Height bands, px of room, from what each widget's layouts were measured to
+// need in Chrome (2026-12-01): below the first, one line; from the second, tall.
+var STRIP_H = [64, 140];    // the venue strip: a header and the days need ~64
+var CHORE_H = [46, 150];    // chores: a week of initials ~46; a row per day ~150
+var WX_H = [42, 118];       // weather: a card ~42; a big card ~118
 
 // The definition's Layout (ticketmaster.STRIP_LAYOUTS) -> width x height.
 var STRIP_FIXED = { 'days only': 'ss', 'days with arrows': 'ms', 'name and days': 'ls',
                     'days under a small header': 'sm', 'days under a header': 'mm', 'days with times': 'lm',
                     'a row per day': 'st', 'days and a list': 'mt', 'columns': 'lt' };
 
-function calStripSize(room, span, layout) {
+function calStripSize(room, span, layout, bands) {
   var fixed = STRIP_FIXED[layout];
   if (fixed) { return { w: fixed[0], h: fixed[1] }; }
+  var hb = bands || STRIP_H;
   var w = room.w < STRIP_W[0] ? 's' : room.w < STRIP_W[1] ? 'm' : 'l';
-  var h = (span && span[1] <= 1) || room.h < STRIP_H[0] ? 's' : room.h < STRIP_H[1] ? 'm' : 't';
+  var h = (span && span[1] <= 1) || room.h < hb[0] ? 's' : room.h < hb[1] ? 'm' : 't';
   return { w: w, h: h };
 }
 
@@ -890,9 +924,10 @@ function calChoreCompact(el, d, o, clay, room) {
       var ini = div('cal-cinits');
       dv.slice(0, 3).forEach(function (e) {
         var b = document.createElement('i');
-        b.className = 'cal-init' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : '');
+        b.className = 'cal-init' + (e.struck ? ' cal-struck' : '');
         b.style.background = calColor(e);
         b.textContent = e.initial || '?';
+        choreMark(b, e);
         ini.appendChild(b);
       });
       if (dv.length > 3) { ini.appendChild(div('cal-more', '+' + (dv.length - 3))); }
@@ -1599,6 +1634,39 @@ function renderWeek(el, d, o) {
   var marks = (d.marks || []).map(function (m) { return { m: m, days: byDay(m.events) }; });
   var rows = (d.rows || []).map(function (r) { return { r: r, days: byDay(r.events) }; });
   var temp = (d.units && d.units.temp) || '°';
+  var hasWx = Object.keys(d.weather || {}).length > 0;
+
+  // The layout (WEEK_FIXED): pinned, or by size. The grid needs a header, the
+  // day line and a line per thing it shows; below that it is one line, and
+  // with room for a row per day or a list under the grid, it is tall.
+  el.classList.remove('w-tight');      // measured at the normal padding
+  var room = cellRoom(o, { S: [4, 2], M: [8, 4], L: [12, 4], XL: [16, 6] }, el);
+  var need = 24 + 28 + (hasWx ? 16 : 0) + (marks.length ? 14 : 0) + 16 * Math.max(1, rows.length);
+  // The compact grid: a header, one-line days, the weather, and everything
+  // else merged onto one line a day.
+  var needCompact = 22 + 16 + (hasWx ? 16 : 0) + 18;
+  // Short of the full grid: less padding, so the compact one fits sooner.
+  if (o.size && room.h < need && room.h + 14 >= needCompact) {
+    el.classList.add('w-tight');
+    room = { w: room.w + 16, h: room.h + 14 };
+  }
+  var code = WEEK_FIXED[d.layout];
+  if (!code) {
+    if (!o.size) { code = 'grid'; }      // no size (an old pop-up, a test): the classic grid
+    else {
+      var wsz = calStripSize(room, o.span, null, [needCompact, Math.max(need + 40, 150)]);
+      code = wsz.w + wsz.h;
+    }
+  }
+  el.dataset.wkLayout = code;
+  if (code === 'grid') { code = 'lm'; }
+  var ctx = { d: d, el: el, today: today, start: start, marks: marks, rows: rows, temp: temp, room: room, need: need };
+  if (code[1] === 's') { weekLine(ctx, code); return; }
+  if (code === 'st') { weekByDay(ctx); return; }
+  if (code === 'sm' || (code[1] === 'm' && o.size && room.h < need && code[0] === 's')) {
+    weekCompact(ctx, code, step, covered, redraw, key); return;
+  }
+  if (el.dataset.wkLayout !== 'grid' && code !== 'sm') { weekCards(ctx, code, step, covered, redraw, key); return; }
 
   var head = div('cal-head');
   if (d.label) { head.appendChild(div('w-label', d.label)); }
@@ -1613,21 +1681,27 @@ function renderWeek(el, d, o) {
     return b;
   }
   nav.appendChild(btn('‹', 'Previous week', step - 1, covered(calAdd(start, -7))));
-  nav.appendChild(div('cal-month-name', calSpanName('week', [start, calAdd(start, 6)], today)));
+  if (code[0] !== 's') { nav.appendChild(div('cal-month-name', calSpanName('week', [start, calAdd(start, 6)], today))); }
   nav.appendChild(btn('›', 'Next week', step + 1, covered(calAdd(start, 7))));
   if (step) { nav.appendChild(btn('Today', 'Back to this week', 0, true)); }
   head.appendChild(nav);
   el.appendChild(head);
 
-  var grid = div('wk-grid');
-  grid.style.gridTemplateColumns = 'auto repeat(7, minmax(0, 1fr))';
+  var grid = div('wk-grid wk-' + code);
+  // Narrow: no row labels (the pop-up names them); temperatures only where a
+  // column has room for "45/33".
+  var showLabels = code[0] !== 's' && code !== 'lt';      // big week: the names say what they are
+  var colW = (room.w - (showLabels ? 60 : 0)) / 7;
+  var showTemps = colW >= 44;
+  var chips = code === 'lt';               // big week: names, not dots
+  grid.style.gridTemplateColumns = (showLabels ? 'auto ' : '') + 'repeat(7, minmax(0, 1fr))';
   // Row labels down the left; the day columns are one cell each, stacked inside.
   var labels = div('wk-labels');
   labels.appendChild(div('wk-l wk-l-day', ''));
   if (Object.keys(d.weather || {}).length) { labels.appendChild(div('wk-l wk-l-wx', '')); }
   if (marks.length) { labels.appendChild(div('wk-l wk-l-mark', '')); }
   rows.forEach(function (x) { labels.appendChild(div('wk-l', x.r.label)); });
-  grid.appendChild(labels);
+  if (showLabels) { grid.appendChild(labels); }
 
   for (var i = 0; i < 7; i++) {
     var day = calAdd(start, i);
@@ -1641,7 +1715,8 @@ function renderWeek(el, d, o) {
       var w = div('wk-wx');
       if (wx) {
         if (typeof wxIcon === 'function' && wx.icon) { w.appendChild(wxIcon(wx.icon, true, 14)); }
-        w.appendChild(div('wk-t', (wx.hi != null ? Math.round(wx.hi) : '–') + '/' + (wx.lo != null ? Math.round(wx.lo) : '–')));
+        if (showTemps) { w.appendChild(div('wk-t', (wx.hi != null ? Math.round(wx.hi) : '–') + '/' + (wx.lo != null ? Math.round(wx.lo) : '–'))); }
+        else { w.title = (wx.hi != null ? Math.round(wx.hi) : '–') + '/' + (wx.lo != null ? Math.round(wx.lo) : '–'); }
       }
       col.appendChild(w);
     }
@@ -1655,9 +1730,21 @@ function renderWeek(el, d, o) {
       var evs = x.days[day] || [];
       var cell = div('wk-row');
       var people = evs.some(function (e) { return e.initial; });
+      if (chips) {
+        // Big week: the names themselves, as many as the row's share holds.
+        cell.classList.add('wk-row-chips');
+        var fitC = Math.max(1, Math.floor((room.h - need) / Math.max(1, rows.length) / 20) + 1);
+        evs.slice(0, evs.length > fitC ? fitC - 1 : fitC).forEach(function (e) {
+          cell.appendChild(e.initial ? calPersonChip(e, calLevel(colW - 4), false) : calChip(e, day, false));
+        });
+        if (evs.length > fitC) { cell.appendChild(div('wk-more', '+' + (evs.length - fitC + 1))); }
+        col.appendChild(cell);
+        all = all.concat(evs);
+        return;
+      }
       evs.slice(0, people ? 3 : 4).forEach(function (e) {
         if (people) {
-          var s = div('wk-init' + (e.struck ? ' cal-struck' : '') + (e.done ? ' cal-done' : ''), e.initial);
+          var s = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
           s.style.setProperty('--cal-c', calColor(e));
           cell.appendChild(s);
         } else { cell.appendChild(calDot(e, day)); }
@@ -1703,7 +1790,368 @@ function renderWeek(el, d, o) {
     grid.appendChild(col);
   }
   el.appendChild(grid);
+  if (code === 'mt') { weekTodayList(ctx); }
   if (d.warnings && d.warnings.length) { el.appendChild(div('w-sub cal-warn', '⚠ ' + d.warnings.join(' · '))); }
+}
+
+/* --- the combined week's other layouts -----------------------------------------
+ * The definition's Layout (providers.CombinedWeek) -> width x height:
+ *              short width       medium width          long width
+ *   short      today             today with names      week strip
+ *   medium     small week        week                  week with temperatures
+ *   tall       a row per day     week and today's list big week (names)
+ * "medium" is however tall the grid needs: a header, the days, a line each for
+ * the weather, the marks and every row. */
+var WEEK_FIXED = { 'today': 'ss', 'today with names': 'ms', 'week strip': 'ls', 'small week': 'sm',
+                   'week': 'mm', 'week with temperatures': 'lm', 'a row per day': 'st',
+                   "week and today's list": 'mt', 'big week': 'lt' };
+
+/** A mark's icon: a picture (an uploaded one or an https link) or the text. */
+function weekMarkEl(m, px) {
+  var ic = (m && m.icon) || '●';
+  if (/^(https:\/\/|api\/images\/[0-9a-f]{64}$)/.test(ic)) {
+    var im = document.createElement('img');
+    im.className = 'wk-mimg';
+    im.src = ic;
+    im.alt = m.label || '';
+    im.style.height = (px || 14) + 'px';
+    return im;
+  }
+  return div('wk-mark', ic);
+}
+
+/** A row's app icon (choreboard's, for chores) when the page knows the app. */
+function weekRowIcon(r) {
+  if (!r || !r.app || typeof APPS === 'undefined' || typeof tileIcon !== 'function') { return null; }
+  var a = APPS.filter(function (x) { return x.slug === r.app; })[0];
+  if (!a) { return null; }
+  var wrap = document.createElement('span');
+  wrap.className = 'wk-appicon';
+  wrap.title = r.label;
+  wrap.appendChild(tileIcon(a));
+  return wrap;
+}
+
+/** The week as a card a day -- the day and date (with the mark beside it),
+ *  the weather, then the chores: initials at medium height, one line per
+ *  chore (its icon, its name) when tall. Other rows are a dot per kind. The
+ *  marks' details are on hover. */
+function weekCards(ctx, code, step, covered, redraw, key) {
+  var d = ctx.d, today = ctx.today, start = ctx.start, room = ctx.room;
+  var tall = code[1] === 't';
+  var head = div('cal-head');
+  if (d.label) { head.appendChild(div('w-label', d.label)); }
+  var nav = div('cal-nav');
+  [['‹', 'Previous week', -1], ['›', 'Next week', 1]].forEach(function (x, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = x[0]; b.title = x[1]; b.setAttribute('aria-label', x[1]);
+    b.disabled = !covered(calAdd(start, 7 * x[2]));
+    b.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
+    b.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); CAL_STEP[key] = step + x[2]; redraw(); });
+    if (i === 1) { nav.appendChild(div('cal-month-name', calSpanName('week', [start, calAdd(start, 6)], today))); }
+    nav.appendChild(b);
+  });
+  if (step) {
+    var t = document.createElement('button');
+    t.type = 'button'; t.textContent = 'Today'; t.title = 'Back to this week';
+    t.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
+    t.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); CAL_STEP[key] = 0; redraw(); });
+    nav.appendChild(t);
+  }
+  head.appendChild(nav);
+  ctx.el.appendChild(head);
+  var grid = div('wk-cards');
+  var colW = (room.w - 6 * 4) / 7;
+  var showTemps = colW >= 50;
+  // Lines a card has for chores: what's left under its header and weather.
+  var lines = Math.max(1, Math.floor((room.h - 24 - 20 - 18 - 8) / 19));
+  var lvl = calLevel(colW - 8);
+  for (var i = 0; i < 7; i++) {
+    var day = calAdd(start, i), it = weekDay(ctx, day);
+    var card = div('wk-card' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : ''));
+    var h = div('wk-card-h');
+    h.appendChild(div('wk-dow', calParse(day).toLocaleDateString(undefined, { weekday: colW >= 60 ? 'short' : 'narrow' })));
+    h.appendChild(div('wk-n', String(calParse(day).getDate())));
+    if (it.marks.length) {
+      var mk = weekMarkEl(it.marks[0].m, 14);
+      mk.classList.add('wk-card-mark');
+      h.appendChild(mk);
+    }
+    card.appendChild(h);
+    if (it.wx) {
+      var w = div('wk-card-wx');
+      if (typeof wxIcon === 'function' && it.wx.icon) { w.appendChild(wxIcon(it.wx.icon, true, 14)); }
+      var hl = (it.wx.hi != null ? Math.round(it.wx.hi) : '–') + '/' + (it.wx.lo != null ? Math.round(it.wx.lo) : '–');
+      if (showTemps) { w.appendChild(div('wk-t', hl)); } else { w.title = hl; }
+      card.appendChild(w);
+    }
+    var left = lines;
+    it.rows.forEach(function (x) {
+      if (!x.evs.length) { return; }
+      var people = x.evs.some(function (e) { return e.initial; });
+      if (people && tall) {
+        var fit = x.evs.length > left ? Math.max(1, left - 1) : x.evs.length;
+        // Room for two lines a chore: names wrap rather than cut short -- but
+        // only between words: when a day's longest word won't fit the line
+        // (initial and icon off it, ~6.2px a letter), one line and an ellipsis.
+        var textW = colW - 8 - 16 - 17 - 6;
+        var longest = Math.max.apply(null, x.evs.map(function (e) {
+          return Math.max.apply(null, String(e.name || e.title || '').split(/\s+/).map(function (w) { return w.length; }));
+        }));
+        var two = x.evs.length * 2 <= left && longest * 6.2 <= textW;
+        x.evs.slice(0, fit).forEach(function (e) {
+          var cl = weekChoreLine(e);
+          if (two) { cl.classList.add('wk-cline-2'); }
+          card.appendChild(cl);
+        });
+        if (x.evs.length > fit) { card.appendChild(div('wk-more', '+' + (x.evs.length - fit))); }
+        left -= (two ? 2 : 1) * fit + (x.evs.length > fit ? 1 : 0);
+      } else {
+        card.appendChild(weekMarks(x.evs, day, Math.max(1, Math.floor((colW - 12) / 14))));
+        left -= 1;
+      }
+    });
+    weekPeek(ctx, card, day, it);
+    grid.appendChild(card);
+  }
+  ctx.el.appendChild(grid);
+}
+
+/** One chore on one line: whose (their initial, in their colour), the chore's
+ *  icon, its name -- cut short as the card narrows. Who and when on hover. */
+function weekChoreLine(e) {
+  var c = div('cal-chip cal-pchip wk-cline' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : ''));
+  c.style.setProperty('--cal-c', calColor(e));
+  var full = (e.who || e.initial || '') + ' — ' + (e.name || e.title || '') + (e.detail ? ' · ' + e.detail : '');
+  c.title = full;
+  c.setAttribute('aria-label', full);
+  var line = div('cal-pline');
+  var init = document.createElement('i');
+  init.className = 'cal-init';
+  init.style.background = calColor(e);
+  init.textContent = e.initial || '?';
+  choreMark(init, e);
+  line.appendChild(init);
+  if (e.icon) { line.appendChild(div('cal-ic', e.icon)); }
+  line.appendChild(div('cal-t', e.name || e.title || ''));     // done: the tick is on the initial
+  c.appendChild(line);
+  return c;
+}
+
+/** Everything on a day: weather, marks, each row's events. */
+function weekDay(ctx, day) {
+  var out = { wx: (ctx.d.weather || {})[day], marks: [], rows: [] };
+  ctx.marks.forEach(function (x) { (x.days[day] || []).forEach(function (e) { out.marks.push({ m: x.m, e: e }); }); });
+  ctx.rows.forEach(function (x) { out.rows.push({ r: x.r, evs: x.days[day] || [] }); });
+  return out;
+}
+function weekAll(day) {
+  var out = day.marks.map(function (x) { return x.e; });
+  day.rows.forEach(function (x) { out = out.concat(x.evs); });
+  return out;
+}
+/** A row's events in a little space: initials for people, a dot per kind otherwise. */
+function weekMarks(evs, day, n) {
+  var box = div('wk-row');
+  var people = evs.some(function (e) { return e.initial; });
+  evs.slice(0, n).forEach(function (e) {
+    if (people) {
+      var s = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
+      s.style.setProperty('--cal-c', calColor(e));
+      box.appendChild(s);
+    } else { box.appendChild(calDot(e, day)); }
+  });
+  if (evs.length > n) { box.appendChild(div('wk-more', '+' + (evs.length - n))); }
+  return box;
+}
+
+/** One line: today (ss, ms), or the week as seven small days (ls). */
+function weekLine(ctx, code) {
+  var d = ctx.d, today = ctx.today;
+  ctx.el.title = d.label || '';
+  if (code === 'ls') {
+    var row = div('cal-cweek');
+    if (d.label) { row.appendChild(div('w-label', d.label)); }
+    var days = div('cal-cdays');
+    for (var i = 0; i < 7; i++) {
+      var day = calAdd(ctx.start, i), it = weekDay(ctx, day), all = weekAll(it);
+      var cell = div('cal-cday wk-sday' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : ''));
+      cell.appendChild(div('cal-sn', String(calParse(day).getDate())));
+      if (it.wx && it.wx.icon && typeof wxIcon === 'function') { cell.appendChild(wxIcon(it.wx.icon, true, 13)); }
+      if (it.marks.length) { cell.appendChild(weekMarkEl(it.marks[0].m, 13)); }
+      var n = it.rows.reduce(function (a, x) { return a + x.evs.length; }, 0);
+      if (n) { cell.appendChild(div('wk-count', String(n))); }
+      if (all.length || it.wx) { weekPeek(ctx, cell, day, it); }
+      days.appendChild(cell);
+    }
+    row.appendChild(days);
+    ctx.el.appendChild(row);
+    return;
+  }
+  var it2 = weekDay(ctx, today);
+  var line = div('cal-cline wk-line');
+  if (code === 'ms') { line.appendChild(div('cal-cline-h', 'Today')); }
+  if (it2.wx) {
+    var w = div('wk-lwx');
+    if (it2.wx.icon && typeof wxIcon === 'function') { w.appendChild(wxIcon(it2.wx.icon, true, 15)); }
+    w.appendChild(div('wk-t', (it2.wx.hi != null ? Math.round(it2.wx.hi) : '–') + '/' + (it2.wx.lo != null ? Math.round(it2.wx.lo) : '–')));
+    line.appendChild(w);
+  }
+  if (it2.marks.length) {
+    var lm = div('wk-lmark');
+    lm.appendChild(weekMarkEl(it2.marks[0].m, 15));
+    lm.title = it2.marks.map(function (x) { return x.e.title; }).join('\n');
+    ctx.el.title = (d.label || '') + ' — ' + lm.title;
+    line.appendChild(lm);
+  }
+  it2.rows.forEach(function (x) {
+    if (!x.evs.length) { return; }
+    var g = div('wk-lrow');
+    var ri = weekRowIcon(x.r);
+    if (ri) { g.appendChild(ri); } else if (code === 'ms') { g.appendChild(div('wk-lrow-h', x.r.label)); }
+    g.appendChild(weekMarks(x.evs, today, code === 'ms' ? 4 : 3));
+    line.appendChild(g);
+  });
+  if (line.childNodes.length <= (code === 'ms' ? 1 : 0)) { line.appendChild(div('w-sub', 'Nothing today')); }
+  weekPeek(ctx, line, today, it2);
+  ctx.el.appendChild(line);
+}
+
+/** A row per day: the day, its weather, its marks, each row's initials or dots. */
+function weekByDay(ctx) {
+  var d = ctx.d, today = ctx.today;
+  var head = div('cal-head');
+  if (d.label) { head.appendChild(div('w-label', d.label)); }
+  ctx.el.appendChild(head);
+  var list = div('cal-sdays');
+  for (var i = 0; i < 7; i++) {
+    var day = calAdd(ctx.start, i), it = weekDay(ctx, day);
+    var r = div('cal-sdrow wk-drow' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : ''));
+    r.appendChild(div('cal-sdname', calName(day, today, false)));
+    var what = div('wk-dwhat');
+    if (it.wx) {
+      var w = div('wk-lwx');
+      if (it.wx.icon && typeof wxIcon === 'function') { w.appendChild(wxIcon(it.wx.icon, true, 13)); }
+      w.appendChild(div('wk-t', (it.wx.hi != null ? Math.round(it.wx.hi) : '–') + '/' + (it.wx.lo != null ? Math.round(it.wx.lo) : '–')));
+      what.appendChild(w);
+    }
+    if (it.marks.length) { r.querySelector('.cal-sdname').appendChild(weekMarkEl(it.marks[0].m, 12)); }
+    it.rows.forEach(function (x) { if (x.evs.length) { what.appendChild(weekMarks(x.evs, day, 3)); } });
+    r.appendChild(what);
+    weekPeek(ctx, r, day, it);
+    list.appendChild(r);
+  }
+  ctx.el.appendChild(list);
+}
+
+/** The grid squeezed: one-line days, the weather, then the marks and every
+ *  row's initials or dots on one line a day. The pop-up has it all. */
+function weekCompact(ctx, code, step, covered, redraw, key) {
+  var d = ctx.d, today = ctx.today, start = ctx.start;
+  var head = div('cal-head');
+  if (d.label) { head.appendChild(div('w-label', d.label)); }
+  var nav = div('cal-nav');
+  [['‹', 'Previous week', -1], ['›', 'Next week', 1]].forEach(function (x, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = x[0]; b.title = x[1]; b.setAttribute('aria-label', x[1]);
+    b.disabled = !covered(calAdd(start, 7 * x[2]));
+    b.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
+    b.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); CAL_STEP[key] = step + x[2]; redraw(); });
+    if (i === 1 && code[0] !== 's') { nav.appendChild(div('cal-month-name', calSpanName('week', [start, calAdd(start, 6)], today))); }
+    nav.appendChild(b);
+  });
+  head.appendChild(nav);
+  ctx.el.appendChild(head);
+  var grid = div('wk-grid wk-compact');
+  grid.style.gridTemplateColumns = 'repeat(7, minmax(0, 1fr))';
+  var colW = ctx.room.w / 7;
+  var per = Math.max(1, Math.floor((colW - 18) / 13));
+  for (var i = 0; i < 7; i++) {
+    var day = calAdd(start, i), it = weekDay(ctx, day);
+    var col = div('wk-col' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : ''));
+    var h = div('wk-day wk-day1');
+    h.appendChild(div('wk-dow', calParse(day).toLocaleDateString(undefined, { weekday: 'narrow' })));
+    h.appendChild(div('wk-n', String(calParse(day).getDate())));
+    // The mark beside the date where the column has room; else by the weather.
+    var markBy = it.marks.length ? weekMarkEl(it.marks[0].m, 12) : null;
+    if (markBy && colW >= 44) { h.appendChild(markBy); markBy = null; }
+    col.appendChild(h);
+    if (it.wx || markBy) {
+      var w = div('wk-wx');
+      if (it.wx && typeof wxIcon === 'function' && it.wx.icon) { w.appendChild(wxIcon(it.wx.icon, true, 13)); }
+      if (markBy) { w.appendChild(markBy); }
+      if (it.wx && colW >= 54) { w.appendChild(div('wk-t', (it.wx.hi != null ? Math.round(it.wx.hi) : '–') + '/' + (it.wx.lo != null ? Math.round(it.wx.lo) : '–'))); }
+      col.appendChild(w);
+    }
+    var line = div('wk-row');
+    var evs = [];
+    it.rows.forEach(function (x) { evs = evs.concat(x.evs); });
+    var people = evs.filter(function (e) { return e.initial; }), other = evs.filter(function (e) { return !e.initial; });
+    // Kinds as dots first (one per kind), then initials, as many as fit.
+    var seen = {};
+    other.forEach(function (e) { if (!seen[e.kind || e.series]) { seen[e.kind || e.series] = 1; line.appendChild(calDot(e, day)); } });
+    var room2 = Math.max(0, per - Object.keys(seen).length);
+    people.slice(0, room2).forEach(function (e) {
+      var sI = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
+      sI.style.setProperty('--cal-c', calColor(e));
+      line.appendChild(sI);
+    });
+    if (people.length > room2) { line.appendChild(div('wk-more', '+' + (people.length - room2))); }
+    col.appendChild(line);
+    weekPeek(ctx, col, day, it);
+    grid.appendChild(col);
+  }
+  ctx.el.appendChild(grid);
+}
+
+/** Under the grid: today's things by name, as many as fit. */
+function weekTodayList(ctx) {
+  var it = weekDay(ctx, ctx.today);
+  var items = it.marks.map(function (x) { return x.e; });
+  it.rows.forEach(function (x) { items = items.concat(x.evs); });
+  var box = div('cal-slist wk-today');
+  box.appendChild(div('wk-pop-h', 'Today'));
+  var fit = Math.max(1, Math.floor((ctx.room.h - ctx.need - 22) / 19));
+  items.slice(0, items.length > fit ? fit - 1 : fit).forEach(function (e) {
+    box.appendChild(e.initial ? calPersonChip(e, 4, false) : calChip(e, ctx.today, false));
+  });
+  if (items.length > fit) { box.appendChild(div('cal-more', '+' + (items.length - fit + 1) + ' more today')); }
+  if (!items.length) { box.appendChild(div('w-sub', 'Nothing today.')); }
+  ctx.el.appendChild(box);
+}
+
+/** The day's pop-up, as the grid's columns have it. */
+function weekPeek(ctx, cell, day, it) {
+  var temp = ctx.temp, wx = it.wx;
+  calDayPeek(cell, day, weekAll(it), ctx.today, function (pop) {
+    if (wx) {
+      var line = div('wk-pop-wx');
+      if (typeof wxIcon === 'function' && wx.icon) { line.appendChild(wxIcon(wx.icon, true, 18)); }
+      line.appendChild(document.createTextNode(' ' + (wx.text || '') + ' · ' +
+        (wx.hi != null ? Math.round(wx.hi) + temp : '') + ' / ' + (wx.lo != null ? Math.round(wx.lo) + temp : '') +
+        (wx.pop ? ' · ' + wx.pop + '% rain' : '')));
+      pop.appendChild(line);
+    }
+    it.marks.forEach(function (x, i) {
+      if (i === 0 || it.marks[i - 1].m !== x.m) { pop.appendChild(div('wk-pop-h', x.m.icon + ' ' + x.m.label)); }
+      pop.appendChild(calChip(x.e, day, true));
+    });
+    it.rows.forEach(function (x) {
+      if (!x.evs.length) { return; }
+      var hdr = div('wk-pop-h', x.r.label);
+      if (x.r.day_url) {
+        // The day in the app itself (choreboard's calendar).
+        var a = document.createElement('a');
+        a.href = x.r.day_url + day; a.target = '_blank'; a.rel = 'noopener';
+        a.className = 'wk-pop-link';
+        a.textContent = 'open ›';
+        hdr.appendChild(a);
+      }
+      pop.appendChild(hdr);
+      x.evs.forEach(function (e) { pop.appendChild(e.initial ? calPersonChip(e, 4, true) : calChip(e, day, true)); });
+    });
+    if (!wx && !weekAll(it).length) { pop.appendChild(div('w-sub', 'Nothing on.')); }
+  });
 }
 
 WIDGET_RENDERERS.week = renderWeek;
