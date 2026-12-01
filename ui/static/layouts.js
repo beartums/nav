@@ -302,56 +302,47 @@ function dashboardMenu(menuList) {
   if (!onShared) {
     item('Rename…', renameDashboard);
     item('Duplicate…', duplicateDashboard, { id: 'menu-duplicate' });
-    if (IS_ADMIN) { item('Copy to a new template…', dashboardToTemplate, { id: 'menu-to-template' }); }
+    if (IS_ADMIN) { item('Save to a template…', dashboardToTemplate, { id: 'menu-to-template' }); }
     item('Revert to template…', revertDashboard);
     item('Delete…', deleteDashboard);
   }
 }
 
-/** Your dashboards as tabs: the shared default first, then yours in the
- *  order you made them, and + for another. Click to switch (this device);
- *  double-click your own to rename it. Not while impersonating or editing a
- *  template -- those show one layout chosen elsewhere. */
+/** Which dashboard: a dropdown in the header, after the name -- the shared
+ *  default first, then yours in the order you made them, then New. Choosing
+ *  one switches this device to it. Not while impersonating or editing a
+ *  template: those show one layout chosen elsewhere. */
 function buildDashTabs() {
-  var bar = document.getElementById('dashtabs');
-  if (!bar) { return; }
-  bar.innerHTML = '';
-  bar.hidden = !!IMPERSONATING || ADMIN_MODE || !LAYOUT;
-  if (bar.hidden) { return; }
-  bar.setAttribute('role', 'tablist');
+  var sel = document.getElementById('dashsel');
+  if (!sel) { return; }
+  sel.innerHTML = '';
+  sel.hidden = !!IMPERSONATING || ADMIN_MODE || !LAYOUT;
+  if (sel.hidden) { return; }
   var shared = LAYOUTS.templates.filter(function (t) { return t.is_default; })[0];
-  var tabs = [];
-  if (shared) { tabs.push({ id: null, name: shared.name, shared: true }); }
-  LAYOUTS.dashboards.forEach(function (d) { tabs.push({ id: d.id, name: d.name, mode: d.mode }); });
-  tabs.forEach(function (t) {
-    var on = t.shared ? !ownDashboard() : (ownDashboard() && LAYOUT.id === t.id);
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'dtab' + (on ? ' on' : '');
-    b.setAttribute('role', 'tab');
-    b.setAttribute('aria-selected', String(on));
-    b.textContent = t.name;
-    if (t.shared) { b.title = 'The shared dashboard'; }
-    else if (t.mode === 'free') { b.title = 'Free layout -- double-click to rename'; }
-    else { b.title = 'Double-click to rename'; }
-    b.addEventListener('click', function () {
-      if (on) { return; }
-      if (EDIT_MODE) { EDIT_MODE = false; document.body.classList.remove('edit-mode'); }
-      setUserLayout(t.id);
-      refresh();
-    });
-    if (!t.shared) { b.addEventListener('dblclick', function () { if (on) { renameDashboard(); } }); }
-    bar.appendChild(b);
-  });
-  var add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'dtab dtab-add';
-  add.id = 'dashtab-add';
-  add.textContent = '+';
-  add.title = 'New dashboard (a free layout starts empty)';
-  add.setAttribute('aria-label', 'New dashboard');
-  add.addEventListener('click', function () { newDashboardDialog(null, null, 'free'); });
-  bar.appendChild(add);
+  function opt(value, text, parent) {
+    var o = document.createElement('option');
+    o.value = value; o.textContent = text;
+    (parent || sel).appendChild(o);
+    return o;
+  }
+  if (shared) { opt('shared', shared.name); }
+  LAYOUTS.dashboards.forEach(function (d) { opt(String(d.id), d.name); });
+  var more = document.createElement('optgroup');
+  more.label = '\u2014';
+  sel.appendChild(more);
+  opt('new', 'New dashboard\u2026', more);
+  var current = ownDashboard() ? String(LAYOUT.id) : 'shared';
+  sel.value = current;
+  sel.title = ownDashboard() ? 'Your dashboard' + (LAYOUT.mode === 'free' ? ' (free layout)' : '') : 'The shared dashboard';
+  sel.onchange = function () {
+    var v = sel.value;
+    sel.value = current;                     // until the switch (or the dialog) is done
+    if (v === 'new') { newDashboardDialog(null, null, 'free'); return; }
+    if (v === current) { return; }
+    if (EDIT_MODE) { EDIT_MODE = false; document.body.classList.remove('edit-mode'); }
+    setUserLayout(v === 'shared' ? null : Number(v));
+    refresh();
+  };
 }
 
 function duplicateDashboard() {
@@ -362,19 +353,89 @@ function duplicateDashboard() {
     .catch(function (e) { alert('Duplicate failed: ' + e.message); });
 }
 
-/** Admins: this dashboard as a new template (its tiles' names and icons stay
- *  site-wide, so only their places, sizes and styles go across). */
+/** Admins: save this dashboard to a template -- a new one, or over one of the
+ *  same kind (free or packed), which keeps its place as the default and the
+ *  dashboards made from it keep what they have. Tiles' names and icons stay
+ *  site-wide, so their places, sizes and styles go across. Widgets you
+ *  changed here (your own copies) go across as you choose: left out (the
+ *  shared original stays), written into the shared ones, or added as new. */
 function dashboardToTemplate() {
-  var nn = prompt('Name for the new template made from “' + LAYOUT.name + '”', LAYOUT.name);
-  if (!nn || !nn.trim()) { return; }
-  api('POST', 'api/layouts/' + LAYOUT.id + '/to-template', { name: nn.trim() })
-    .then(function (r) {
-      alert('Template “' + r.name + '” made.' + (r.skipped_widgets
-        ? ' ' + r.skipped_widgets + ' personal widget(s) were left out: a template holds library widgets only.' : '') +
-        ' Edit it under Administration → Templates.');
-      return loadLayouts();
-    }).then(refresh)
-    .catch(function (e) { alert('Copying to a template failed: ' + e.message); });
+  var d = smallDialog('Save \u201c' + LAYOUT.name + '\u201d to a template');
+  d.box.classList.add('savetpl');
+  var mode = LAYOUT.mode || 'packed';
+  var same = LAYOUTS.templates.filter(function (t) { return (t.mode || 'packed') === mode; });
+  var lab = function (t) { var l = document.createElement('label'); l.textContent = t; return l; };
+  var where = lab('Save to');
+  var sel = document.createElement('select');
+  sel.id = 'savetpl-target';
+  var o = document.createElement('option'); o.value = ''; o.textContent = 'A new template'; sel.appendChild(o);
+  same.forEach(function (t) {
+    var x = document.createElement('option');
+    x.value = String(t.id);
+    x.textContent = 'Write over \u201c' + t.name + '\u201d' + (t.is_default ? ' (the default)' : '');
+    sel.appendChild(x);
+  });
+  where.appendChild(sel);
+  d.box.appendChild(where);
+  if (!same.length) {
+    var none = document.createElement('div');
+    none.className = 'note';
+    none.textContent = 'No ' + (mode === 'free' ? 'free' : 'grouped') + ' template to write over: it will be a new one.';
+    d.box.appendChild(none);
+  }
+  var nameLab = lab('Name');
+  var name = document.createElement('input');
+  name.type = 'text'; name.id = 'savetpl-name'; name.value = LAYOUT.name;
+  nameLab.appendChild(name);
+  d.box.appendChild(nameLab);
+  sel.addEventListener('change', function () {
+    var t = same.filter(function (x) { return String(x.id) === sel.value; })[0];
+    name.value = t ? t.name : LAYOUT.name;
+  });
+  // Your own widget copies on this dashboard: what becomes of them.
+  var mine = WIDGETS.placements.filter(function (p) { var def = WIDGETS.defs[p.def_id]; return def && def.mine; }).length;
+  var widgets = 'leave';
+  if (mine) {
+    var wl = document.createElement('div');
+    wl.className = 'ts-lab';
+    wl.textContent = 'Your widget changes here (' + mine + ')';
+    d.box.appendChild(wl);
+    d.box.appendChild(pressedRow([
+      ['leave', 'Leave them out', 'The template keeps the shared widgets they were copied from'],
+      ['update', 'Update the shared ones', 'Write your changes into the shared widgets they came from -- everywhere those are used'],
+      ['new', 'Add as new shared widgets', 'Copies in the shared library for this template; nothing else changes']
+    ], widgets, function (v) { widgets = v; }));
+  }
+  var note = document.createElement('div');
+  note.className = 'note';
+  note.setAttribute('role', 'status');
+  d.box.appendChild(note);
+  var foot = document.createElement('div');
+  foot.className = 'smalldlg-foot';
+  var cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', d.close);
+  var go = document.createElement('button'); go.type = 'button'; go.id = 'savetpl-go'; go.textContent = 'Save';
+  go.addEventListener('click', function () {
+    var nm = name.value.trim();
+    if (!nm) { note.textContent = 'Give it a name.'; return; }
+    var t = same.filter(function (x) { return String(x.id) === sel.value; })[0];
+    if (t && !confirm('Write over \u201c' + t.name + '\u201d? Its tiles, widgets and arrangement are replaced by this ' +
+                      'dashboard\'s. Dashboards made from it keep what they have.')) { return; }
+    var body = { name: nm, widgets: widgets };
+    if (t) { body.target = t.id; }
+    go.disabled = true;
+    api('POST', 'api/layouts/' + LAYOUT.id + '/to-template', body)
+      .then(function (r) {
+        d.close();
+        alert((r.replaced ? 'Saved over \u201c' + r.name + '\u201d.' : 'Template \u201c' + r.name + '\u201d made.') +
+              (r.skipped_widgets ? ' ' + r.skipped_widgets + ' widget(s) of yours were left out: they were not copied from a shared one.' : '') +
+              ' Edit it under Administration \u2192 Templates.');
+        return loadLayouts();
+      }).then(refresh)
+      .catch(function (e) { note.textContent = 'Saving to the template failed: ' + e.message; go.disabled = false; });
+  });
+  foot.appendChild(cancel); foot.appendChild(go);
+  d.box.appendChild(foot);
 }
 
 function renameDashboard() {

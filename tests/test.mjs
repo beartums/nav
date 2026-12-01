@@ -3908,18 +3908,23 @@ function freeRoutes(apps, list) {
 }
 const placed = (over) => USER.apps.map((a) => ({ ...a, x: null, y: null, ...(over[a.slug] || {}) }));
 
-test('dashboards are tabs: the shared one, yours, and + for a new (free by default)', async () => {
+test('dashboards are a dropdown in the header: the shared one, yours, and New (free by default)', async () => {
   const { window, doc, seen } = await boot(USER, null, freeRoutes(placed({})));
-  await settle(window, () => doc.querySelectorAll('#dashtabs .dtab').length === 4, 'tabs');
-  const tabs = [...doc.querySelectorAll('#dashtabs .dtab')].map((b) => b.textContent);
-  assert.deepEqual(tabs, ['Default', 'My dashboard', 'Free one', '+']);
-  assert.equal(doc.querySelector('#dashtabs .dtab.on').textContent, 'Default');
-  click([...doc.querySelectorAll('#dashtabs .dtab')].find((b) => b.textContent === 'Free one'));
+  const sel = doc.getElementById('dashsel');
+  await settle(window, () => sel.options.length === 4, 'the dropdown');
+  assert.equal(sel.closest('header') !== null, true, 'in the header');
+  assert.deepEqual([...sel.options].map((o) => o.textContent), ['Default', 'My dashboard', 'Free one', 'New dashboard\u2026']);
+  assert.equal(sel.value, 'shared');
+  assert.equal(doc.getElementById('dashtabs'), null, 'no tab row');
+  sel.value = '7'; sel.dispatchEvent(new window.Event('change'));
   await settle(window, () => seen.some((r) => /api\/apps\?layout=7/.test(r.url)), 'switched');
   assert.equal(window.localStorage.getItem('nav.layout'), '7');
   // An empty free dashboard says so, rather than showing nothing.
   await settle(window, () => /This dashboard is empty/.test(doc.getElementById('out').textContent), 'empty');
-  click(doc.getElementById('dashtab-add'));
+  await settle(window, () => doc.getElementById('dashsel').value === '7', 'shows the one chosen');
+  const s2 = doc.getElementById('dashsel');
+  s2.value = 'new'; s2.dispatchEvent(new window.Event('change'));
+  assert.equal(s2.value, '7', 'New opens the dialog; the dropdown still shows the dashboard on screen');
   await settle(window, () => doc.getElementById('dash-name'), 'dialog');
   assert.ok(doc.getElementById('dash-mode-free').checked, 'free by default from +');
   doc.getElementById('dash-name').value = 'Another';
@@ -5848,4 +5853,26 @@ test('the combined week: the mark pops up each event in full with its page; the 
   await settle(window, () => pop.querySelector('.wk-wx-full .wx-temp'), 'the weather widget, drawn in full');
   assert.match(pop.querySelector('.wk-wx-full').textContent, /Brooklyn/);
   window.calDayClose();
+});
+
+test('Save to a template: a new one or over one of the same kind, and what becomes of your widget changes', async () => {
+  const { window, doc, seen } = await boot({ ...USER, admin: true }, null, (u) =>
+    (/to-template$/.test(u) ? { ok: true, id: 3, name: 'Free shared', replaced: true, skipped_widgets: 0 } : freeRoutes(placed({ sonarr: { x: 0, y: 0 } }))(u)),
+    (w) => { w.localStorage.setItem('nav.layout', '7'); w.confirm = () => true; w.alert = () => {}; });
+  await settle(window, () => window.LAYOUT && window.LAYOUT.id === 7, 'own free dashboard');
+  window.LAYOUTS.templates = [{ id: 1, name: 'Default', is_default: true, mode: 'packed' },
+                              { id: 3, name: 'Free shared', is_default: false, mode: 'free' }];
+  window.WIDGETS.defs[50] = { id: 50, title: 'Mine', type: 'clock', mine: true };
+  window.WIDGETS.placements.push({ id: 900, def_id: 50, category: 'Page', x: 0, y: 0 });
+  window.dashboardToTemplate();
+  const sel = doc.getElementById('savetpl-target');
+  assert.deepEqual([...sel.options].map((o) => o.textContent), ['A new template', 'Write over “Free shared”'],
+                   'only templates of the same kind (free)');
+  sel.value = '3'; sel.dispatchEvent(new window.Event('change'));
+  assert.equal(doc.getElementById('savetpl-name').value, 'Free shared');
+  click([...doc.querySelectorAll('.savetpl .fs-pressed button')].find((b) => b.dataset.v === 'update'));
+  click(doc.getElementById('savetpl-go'));
+  await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/to-template'), 'sent');
+  assert.deepEqual(JSON.parse(seen.find((r) => r.url === 'api/layouts/7/to-template').body),
+                   { name: 'Free shared', widgets: 'update', target: 3 });
 });
