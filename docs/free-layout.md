@@ -38,6 +38,12 @@ Status (2026-10-25):
   selected thing moves them all (a fixed frame carries what sits in it),
   refused as a whole where anything would overlap; Remove (or Delete) takes
   them off the page. Escape clears.
+- v1.36.0: text on the page (textblocks.js). A free group of kind `text`
+  (plain `text`, a text `style`, an optional `bg`): no widget. Typed where it
+  is while arranging (contenteditable, plain text only), styled as a whole by
+  Aa, placed like a tile (may sit in a frame; frames carry it). "+ Text" in
+  the panel makes one on a free page; the rich-text widget is unchanged and
+  still under New widget.
 - Dropped for now: keyboard moves. Later, maybe: free templates.
 
 ## The problem with today's grid

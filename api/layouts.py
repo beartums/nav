@@ -168,7 +168,10 @@ def clean_groups(raw: Any, what: str) -> list[str]:
 # `shape`: a drawn rectangle, ellipse or line (its `look`) that sits on a
 # layer -- behind the tiles (z < 0) or in front of them (z > 0), ordered by z
 # within it. Shapes overlap anything; they hold nothing.
-FREE_GROUP_KINDS = ("static", "dynamic", "shape")
+# `text`: a block of plain text written on the page itself (no widget), styled
+# as a whole by a text style (font, size, colour, shadow...), with a background.
+FREE_GROUP_KINDS = ("static", "dynamic", "shape", "text")
+TEXT_MAX = 4000
 FREE_GROUPS_MAX = 120
 SHAPE_FORMS = ("rect", "round", "ellipse", "hline", "vline",
                # Outlines drawn from points (shapes.js SHAPE_POINTS): a clip for the
@@ -216,10 +219,20 @@ def clean_free_groups(raw: Any, cols: int = FREE_COLS) -> list[dict[str, Any]]:
             item["z"] = z
             out.append(item)
             continue
+        if kind == "text":
+            item["name"] = ""
+            text = g.get("text") or ""
+            if not isinstance(text, str):
+                raise ValueError(f"text {gid}: text is a string")
+            # Plain text: line breaks kept, other control characters dropped.
+            text = "".join(ch for ch in text.replace("\r\n", "\n") if ch == "\n" or ch >= " ")
+            if len(text) > TEXT_MAX:
+                raise ValueError(f"text {gid}: at most {TEXT_MAX} characters")
+            item["text"] = text
         bg = clean_bg(g.get("bg"))
         if bg:
             item["bg"] = bg
-        st = clean_text_style(g.get("style"))       # the group's title
+        st = clean_text_style(g.get("style"))       # a group's title; a text block's text
         if st:
             item["style"] = st
         out.append(item)

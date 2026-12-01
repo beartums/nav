@@ -529,9 +529,9 @@ function buildWidgetLibrary() {
 
   if (filt !== 'apps') {
     host.appendChild(newWidgetButton(ADMIN_MODE ? 'widget-new' : 'widget-new-mine'));
-    host.appendChild(newTextButton());
   }
-  if (free) { host.appendChild(newGroupButton()); host.appendChild(newShapeButton()); }
+  // Text is written on the page (textblocks.js), like a group: free pages only.
+  if (free) { host.appendChild(newGroupButton()); host.appendChild(newShapeButton()); host.appendChild(newTextBlockButton()); }
 
   var ul = document.createElement('ul');
   ul.className = 'wl-list';
@@ -560,25 +560,6 @@ function buildWidgetLibrary() {
 // the designer that its drop or click opens.
 var NEW_WIDGET_TYPE = null;
 function takeNewType() { var t = NEW_WIDGET_TYPE; NEW_WIDGET_TYPE = null; return t; }
-
-/** "+ Text": a text block -- click to write one, or drag it onto the page. */
-function newTextButton() {
-  var b = document.createElement('button');
-  b.type = 'button';
-  b.id = 'text-new';
-  b.className = 'wl-new';
-  b.textContent = '+ Text';
-  b.title = 'A block of formatted text: click to write one, or drag onto the page to put one there';
-  b.draggable = true;
-  b.addEventListener('click', function () { widgetDesigner(null, null, { type: 'text' }); });
-  b.addEventListener('dragstart', function (ev) {
-    NEW_WIDGET_TYPE = 'text';
-    DRAG.newWidget = true; DRAG.def = null; DRAG.slug = null; DRAG.widget = null; DRAG.group = null;
-    if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = 'copy'; ev.dataTransfer.setData('text/plain', 'new-text'); }
-  });
-  b.addEventListener('dragend', function () { DRAG.newWidget = false; clearDropMarks(); });
-  return b;
-}
 
 function newWidgetButton(id) {
   var nb = document.createElement('button');

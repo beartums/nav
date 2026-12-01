@@ -5402,28 +5402,40 @@ test('shapes: drawn from points with an outline, and filled with a photo', async
   await settle(window, () => !JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/free-groups').pop().body).groups[0].look.img, 'photo out');
 });
 
-test('+ Text opens the designer on a text block, and dropping it puts one on the page', async () => {
-  const types = { types: [...TYPES.types, { type: 'text', title: 'Text block', app: '*', shape: 'text',
-    config_schema: { html: { type: 'string', label: 'Text', default: '', rich: true } } }] };
-  const base = freeRoutes(placed({ sonarr: { x: 12, y: 0 } }));
-  const { window, doc } = await boot(USER, null, (u) => (u.startsWith('api/widgets/types') ? types : base(u)),
-    (w) => w.localStorage.setItem('nav.layout', '7'));
+test('+ Text writes text on the page itself: no widget; typed in place; styled as a whole; moves like a tile', async () => {
+  const apps = placed({ sonarr: { x: 12, y: 0 } });
+  const groups = [{ id: 't1', name: '', kind: 'text', x: 0, y: 6, w: 8, h: 2, text: 'Bins out\nMonday', style: { size: 22, shadow: 'glow' } }];
+  const { window, doc, seen } = await boot(USER, null, freeWith(groups, apps), (w) => w.localStorage.setItem('nav.layout', '7'));
+  // Shown on the page as plain text with its style; nothing is fetched for it.
+  await settle(window, () => doc.querySelector('li.ftext .ft-text'), 'drawn');
+  const t = doc.querySelector('li.ftext .ft-text');
+  assert.equal(t.textContent, 'Bins out\nMonday');
+  assert.equal(t.style.fontSize, '22px');
+  assert.match(t.style.textShadow, /var\(--bg\)/);
+  assert.equal(t.getAttribute('contenteditable'), null, 'not editable outside Edit layout');
   click(doc.getElementById('menu-btn'));
   click(menuItem(doc, 'Edit layout'));
-  await settle(window, () => doc.getElementById('text-new'), 'the panel offers + Text');
-  click(doc.getElementById('text-new'));
-  await settle(window, () => doc.querySelectorAll('#wd-type option').length === 3, 'types');
-  assert.equal(doc.getElementById('wd-type').value, 'text', 'already a text block');
-  assert.equal(doc.getElementById('wd-title').value, 'Text block');
-  window.closeEditor();
-  // Dragged onto the page: the same, and the type is used once.
-  let opened = null;
-  const real = window.widgetDesigner;
-  window.widgetDesigner = (a, b, o) => { opened = o; };
-  drag(window, doc.getElementById('text-new'), doc.querySelector('ul.ugrid.free'));
-  assert.equal(opened && opened.type, 'text');
-  assert.equal(window.takeNewType(), null, 'read once');
-  window.widgetDesigner = real;
+  await settle(window, () => doc.getElementById('text-new') && doc.querySelector('li.ftext .ft-tools'), 'arranging');
+  const saves = () => seen.filter((r) => r.url === 'api/layouts/7/free-groups');
+  // Typed in place, saved on leaving it, as plain text.
+  const ed = doc.querySelector('li.ftext .ft-text');
+  assert.ok(ed.isContentEditable || ed.getAttribute('contenteditable'), 'editable where it is');
+  ed.textContent = 'Recycling out';
+  ed.dispatchEvent(new window.Event('blur'));
+  await settle(window, () => saves().length === 1, 'saved');
+  assert.equal(JSON.parse(saves()[0].body).groups[0].text, 'Recycling out');
+  // A new one: dropped from + Text onto the page -- a free group, never a widget.
+  const d = drag(window, doc.getElementById('text-new'), doc.querySelector('ul.ugrid.free'));
+  assert.equal(d.dt.dropEffect, 'copy');
+  await settle(window, () => saves().length === 2, 'added');
+  const made = JSON.parse(saves()[1].body).groups.filter((g) => g.kind === 'text');
+  assert.equal(made.length, 2);
+  assert.equal(made[1].text, '');
+  assert.ok(!seen.some((r) => r.method === 'POST' && /widgets|placements/.test(r.url)), 'no widget, no placement');
+  // Placed like a tile: not over another text block or a tile.
+  assert.equal(window.freeFits({ x: 1, y: 6, w: 4, h: 1 }, 'text', 'newtext'), false, 'on the first block');
+  assert.equal(window.freeFits({ x: 12, y: 0, w: 4, h: 1 }, 'text', 'newtext'), false, 'on the tile');
+  assert.equal(window.freeFits({ x: 0, y: 12, w: 4, h: 1 }, 'text', 'newtext'), true);
 });
 
 test('a short calendar: days as pills (hover for what), tighter padding; a title beside; no key; chores keep initials', async () => {
