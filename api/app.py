@@ -46,6 +46,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from urls import group_can_see, launchable, offered_to, pick_account, valid_slug
@@ -61,6 +62,7 @@ import music
 from layouts import OVERRIDABLE, merge
 import widgets
 import providers  # noqa: F401 -- importing registers every provider
+import ticketmaster
 
 AUTHENTIK_URL = os.environ.get(
     "AUTHENTIK_URL", "http://authentik-server.authentik.svc.cluster.local"
@@ -122,6 +124,7 @@ async def lifespan(_: FastAPI):
     async with pool.connection() as conn:
         await conn.execute(ddl)
     await load_connections()
+    providers.EVENT_LOG = event_log
     checks = asyncio.create_task(health.loop())
     recorder = asyncio.create_task(jobs.loop(pool))
     yield
@@ -1930,6 +1933,35 @@ def checked_audience(body: dict[str, Any]) -> list[str]:
         return widgets.clean_audience(body.get("audience"))
     except widgets.ConfigError as exc:
         raise HTTPException(400, str(exc)) from None
+
+
+# --- event history (providers.EVENT_LOG) -----------------------------------------
+
+async def event_log(source: str, events: list[dict[str, Any]], today: str,
+                    keep_from: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Remember what `source` lists now; forget what it no longer lists in the
+    future (ticketmaster.gone_from_future) and what is older than keep_from.
+    Returns the events kept from before today, and the earliest day kept."""
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        async with conn.transaction():
+            for e in events:
+                await conn.execute(
+                    "INSERT INTO event_log (source, day, title, data) VALUES (%s, %s, %s, %s) "
+                    "ON CONFLICT (source, day, title) DO UPDATE SET data = EXCLUDED.data, seen_at = now()",
+                    (source, e["date"], e["title"], Jsonb(e)))
+            rows = await (await conn.execute(
+                "SELECT day::text AS day, title FROM event_log WHERE source = %s AND day > %s",
+                (source, today))).fetchall()
+            for day, title in ticketmaster.gone_from_future([(r["day"], r["title"]) for r in rows], events, today):
+                await conn.execute("DELETE FROM event_log WHERE source = %s AND day = %s AND title = %s",
+                                   (source, day, title))
+            await conn.execute("DELETE FROM event_log WHERE source = %s AND day < %s", (source, keep_from))
+            past = await (await conn.execute(
+                "SELECT data FROM event_log WHERE source = %s AND day < %s ORDER BY day, title",
+                (source, today))).fetchall()
+            first = await (await conn.execute(
+                "SELECT min(day)::text AS d FROM event_log WHERE source = %s", (source,))).fetchone()
+    return [r["data"] for r in past], first["d"] if first else None
 
 
 # --- app connections: upstream URLs and keys (creds.py) -------------------------

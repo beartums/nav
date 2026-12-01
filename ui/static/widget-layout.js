@@ -372,9 +372,11 @@ function showPeek(cell, defId, payload) {
   var body = document.createElement('div');
   pop.appendChild(body);
   document.body.appendChild(pop);
-  // Full size: no `size`, so the renderer draws its complete layout. Same
-  // key, so a folded legend stays folded here too.
-  renderWidget(body, got.payload, { key: 'def' + defId });
+  // The most informative version: no `size`, so the renderer draws its
+  // complete layout -- unless the definition pins the pop-up to a layout
+  // ("Pop-up shows"), drawn here at a big widget's size. Same key, so a
+  // folded legend stays folded here too.
+  renderWidget(body, peekPayload(got.payload), peekOpts(got.payload, defId));
   // Beside the cell if either side has room; otherwise below it (or above,
   // near the bottom). Never over the cell itself, never off-screen.
   var r = cell.getBoundingClientRect(), pw = pop.offsetWidth || parseInt(pop.style.width, 10);
@@ -393,6 +395,27 @@ function showPeek(cell, defId, payload) {
   pop.addEventListener('mouseleave', function (ev) {
     if (!cell.contains(ev.relatedTarget)) { closePeek(); }
   });
+}
+
+/** What the pop-up draws: the payload's `peek_layout` as its layout (and, for
+ *  a calendar, its look's), or for the venue strip the most detailed one. */
+function peekLayout(p) {
+  var data = (p && p.data) || {};
+  if (data.peek_layout && data.peek_layout !== 'most detail') { return data.peek_layout; }
+  return data.strip ? 'columns' : null;
+}
+function peekPayload(p) {
+  var lay = peekLayout(p);
+  if (!lay) { return p; }
+  var data = Object.assign({}, p.data, { layout: lay });
+  data.look = Object.assign({}, data.look || {}, { layout: lay });
+  return Object.assign({}, p, { data: data });
+}
+function peekOpts(p, defId) {
+  var o = { key: 'def' + defId };
+  var pinned = p && p.data && p.data.peek_layout && p.data.peek_layout !== 'most detail';
+  if (pinned) { o.size = 'L'; o.span = [10, 6]; }
+  return o;
 }
 
 function peekOnHover(cell, defId) {

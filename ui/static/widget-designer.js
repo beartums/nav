@@ -197,6 +197,9 @@ function widgetDesigner(existing, placement, opts) {
         input.addEventListener('focus', function () { lastTemplate = input; });
       }
       inputs[name] = { input: input, spec: spec };
+      // A choice changes the preview at once (a layout, a size rule); typed
+      // text when it's done (Enter or leaving the box).
+      input.addEventListener('change', function () { if (TYPES.length) { run(); } });
       if (spec.type === 'bool') {
         // The box beside its words, as editor.js's checkbox() does.
         lab.textContent = '';
@@ -293,12 +296,42 @@ function widgetDesigner(existing, placement, opts) {
     }).catch(function () { labelBox.hidden = true; });
   }
 
+  var runSeq = 0;
+  /** The preview as the widget will look: at its cell's size when editing
+   *  one on the page; at a big widget's size when a layout is pinned (so the
+   *  pin shows); otherwise the full widget. */
+  function drawPreview(payload, cfg) {
+    preview.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'wd-preview-box';
+    preview.appendChild(box);
+    var cell = inPlace ? document.querySelector('.widget-cell[data-placement="' + placement + '"]') : null;
+    var opts = {};
+    if (cell && cell.dataset.cols) {
+      box.style.width = cell.clientWidth ? cell.clientWidth + 'px' : '';
+      box.style.height = cell.clientHeight ? cell.clientHeight + 'px' : '';
+      opts = { size: cell.dataset.base || cell.dataset.size,
+               span: screenSpan([Number(cell.dataset.cols), Number(cell.dataset.rows)]) };
+    } else if (cfg.layout && cfg.layout !== 'auto') {
+      opts = { size: 'L', span: [10, 6] };
+    }
+    var body = document.createElement('div');
+    box.appendChild(body);
+    renderWidget(body, payload, opts);
+  }
+
   function run() {
     var t = TYPES[typeSel.selectedIndex];
     if (!t) { return; }
     note.textContent = 'Loading\u2026';
-    send('POST', 'api/widgets/preview', { type: t.type, config: config() })
-      .then(function (payload) { note.textContent = ''; renderWidget(preview, payload); })
+    var cfg = config();
+    var seq = ++runSeq;
+    send('POST', 'api/widgets/preview', { type: t.type, config: cfg })
+      .then(function (payload) {
+        if (seq !== runSeq) { return; }       // a newer change is on its way
+        note.textContent = '';
+        drawPreview(payload, cfg);
+      })
       .catch(function (e) { note.textContent = e.message; });
     loadLabels(t);
   }

@@ -2504,7 +2504,7 @@ test('calendar strip: one week from Sunday, days with something on filled in the
     events: [{ date: window.calAdd(sunday, 3), title: '7:30 PM Nets vs Knicks', sub: 'Sports', series: 1 },
              { date: window.calAdd(sunday, 3), title: '10 AM Tour', series: 3 },
              { date: window.calAdd(sunday, 4), title: 'Gone', series: 3, struck: true }] } },
-    { key: 'def11', size: 'M', span: [4, 2] });
+    { key: 'def11', size: 'M', span: [8, 3] });
   const days = [...el.querySelectorAll('.cal-sday')];
   assert.equal(days.length, 7);
   assert.equal(days[0].querySelector('.cal-sn').textContent, String(window.calParse(sunday).getDate()), 'starts on Sunday');
@@ -3171,7 +3171,7 @@ test('a widget takes any span, by cells, drawn as the largest size inside it', a
   assert.equal(window.sizeForSpan('clock', 4, 4, 24), 'M');
   const wx = doc.createElement('div');
   window.renderWidget(wx, WEATHER, { size: 'S', span: [6, 2] });
-  assert.ok(wx.querySelector('.wx-narrow .wx-strip'));
+  assert.ok(wx.querySelector('.wx-wide .wx-strip'), 'now beside a strip');
   const tall = doc.createElement('div');
   window.renderWidget(tall, WEATHER, { size: 'M', span: [4, 8] });
   assert.equal(tall.querySelectorAll('.wx-days li').length, 7, 'room for the week');
@@ -3834,20 +3834,22 @@ test('weather draws more as it grows', async () => {
   window.renderWidget(card, WEATHER, { size: 'XS', span: [3, 2] });
   assert.equal(card.querySelector('.wx-cond').textContent, 'Seattle, Washington \u00b7 Clear', 'a column more: the place');
   const s = at('S');
-  assert.ok(s.querySelector('.wx-narrow'), 'S: the strip alone, toggled');
-  assert.equal(s.querySelector('.wx-strip .wx-h-t').textContent, 'Now', 'its first hour is now');
-  assert.equal(s.querySelector('.wx-strip .wx-h-v').firstChild.textContent, '43°', 'now is the current temperature');
-  assert.ok([...s.querySelectorAll('.wx-strip .wx-h')].every((h) => /%$/.test(h.querySelector('.wx-h-p').textContent)),
+  assert.ok(s.querySelector('.wx-card .wx-temp'), 'S (short and narrow): the reading, not a strip without it');
+  const sw = doc.createElement('div');
+  window.renderWidget(sw, WEATHER, { size: 'S', span: [8, 2], key: 'sw' });
+  assert.ok(sw.querySelector('.wx-wide .wx-w-now .wx-temp'), 'wider: now, then the strip');
+  assert.equal(sw.querySelector('.wx-strip .wx-h-t').textContent, 'Now', 'its first hour is now');
+  assert.ok([...sw.querySelectorAll('.wx-strip .wx-h')].every((h) => /%$/.test(h.querySelector('.wx-h-p').textContent)),
     'every column shows its rain chance, 0% included');
-  assert.equal(s.querySelectorAll('.wx-strip .wx-h').length, 8, 'four columns fit: three hours each, a day ahead');
-  assert.match(s.querySelector('.wx-narrow').title, /^Seattle, Washington: 43°/);
+  assert.match(sw.querySelector('.wx-wide').title, /^Seattle, Washington: 43°/);
   const wide = doc.createElement('div');
   window.renderWidget(wide, WEATHER, { size: 'S', span: [20, 2], key: 'wide' });
   assert.equal(wide.querySelectorAll('.wx-strip .wx-h').length, 24, 'room for hourly');
   const m = at('M');
-  assert.ok(m.querySelector('.wx-tall .wx-toggle'), 'M: now, then the strip, toggled');
-  assert.equal(m.querySelectorAll('.wx-strip .wx-h').length, 8);
-  assert.equal(m.querySelector('.wx-days'), null);
+  assert.ok(m.querySelector('.wx-card'), 'M (tall and narrow): a big card');
+  const mt = doc.createElement('div');
+  window.renderWidget(mt, WEATHER, { size: 'M', span: [7, 4], key: 'mt' });
+  assert.ok(mt.querySelector('.wx-tall .wx-toggle'), 'wider: now, then the strip, toggled');
   assert.ok(window.wantsPeek('weather', 'M') && window.wantsPeek('weather', 'W'), 'the full view on hover');
   assert.ok(!window.wantsPeek('weather', 'L') && !window.wantsPeek('stat', 'M'));
   const full = at(null);
@@ -5485,9 +5487,9 @@ test('weather: one row is one line; a small card scales its reading; Layout keep
     hourly: [{ t: '2026-12-01T10:00', temp: 41, icon: 'partly', is_day: true, text: 'Partly cloudy', pop: 10 }],
     daily: [{ date: '2026-12-01', hi: 45, lo: 33, icon: 'partly', text: 'Partly cloudy', pop: 10 }], ...extra } });
   const line = doc.createElement('div');
-  window.renderWidget(line, wx({}), { key: 'w1', size: 'W', span: [12, 1] });
+  window.renderWidget(line, wx({}), { key: 'w1', size: 'W', span: [7, 1] });
   assert.ok(line.querySelector('.wx-line'), 'one row: one line');
-  assert.deepEqual([...line.querySelectorAll('.wx-line .wx-cond')].map((x) => x.textContent),
+  assert.deepEqual([...line.querySelectorAll('.wx-line > .wx-cond')].map((x) => x.textContent),
                    ['Partly cloudy', '45° / 33°', 'Brooklyn'], 'as much as the width allows');
   const narrow = doc.createElement('div');
   window.renderWidget(narrow, wx({}), { key: 'w2', size: 'S', span: [2, 1] });
@@ -5496,9 +5498,114 @@ test('weather: one row is one line; a small card scales its reading; Layout keep
   window.renderWidget(card, wx({}), { key: 'w3', size: 'XS', span: [3, 3] });
   assert.ok(parseFloat(card.querySelector('.wx-card .wx-temp').style.fontSize) > 20, 'the reading grows with the card');
   const reading = doc.createElement('div');
-  window.renderWidget(reading, wx({ layout: 'reading' }), { key: 'w4', size: 'L', span: [8, 6] });
-  assert.ok(reading.querySelector('.wx-card'), 'Layout: reading, even when big');
+  window.renderWidget(reading, wx({ layout: 'card' }), { key: 'w4', size: 'L', span: [8, 6] });
+  assert.ok(reading.querySelector('.wx-card'), 'Layout pinned to card, even when big');
   const week = doc.createElement('div');
   window.renderWidget(week, wx({ layout: 'week' }), { key: 'w5', size: 'M', span: [6, 3] });
   assert.ok(week.querySelector('.wx-days-strip'), 'Layout: week starts on the week');
+});
+
+test('the venue strip has a layout for each of short / medium / long width by short / medium / tall height', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const sunday = window.calAdd(today, -window.calParse(today).getDay());
+  const data = { label: 'Barclays Center', view: 'week', strip: true, week_start: 0,
+    range: [window.calAdd(sunday, -1), window.calAdd(sunday, 30)], legend: [{ label: 'Basketball', series: 1 }],
+    events: [{ date: window.calAdd(sunday, 3), title: '7:30 PM Nets vs Knicks', sub: 'Sports', series: 1 },
+             { date: window.calAdd(sunday, 3), title: '10 AM Tour', series: 1 },
+             { date: window.calAdd(sunday, 5), title: '8 PM Concert', series: 1 }] };
+  const at = (span) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, { type: 'ticketmaster.venue', shape: 'calendar', data }, { key: 'v' + span.join('x'), span });
+    return el;
+  };
+  // span -> room (jsdom estimates): w = 63c - 38, h = 43r - 34; one row is short.
+  const want = { 'ss': [3, 1], 'ms': [6, 1], 'ls': [12, 1], 'sm': [3, 2], 'mm': [6, 2], 'lm': [12, 2],
+                 'st': [3, 6], 'mt': [6, 6], 'lt': [12, 6] };
+  for (const [lay, span] of Object.entries(want)) {
+    assert.ok(at(span).classList.contains('cal-strip-' + lay), lay + ' at ' + span);
+  }
+  // Short height: the days, arrows round them from medium width, the name too when long.
+  assert.equal(at([3, 1]).querySelector('button'), null, 'short x short: just the days');
+  assert.equal(at([6, 1]).querySelectorAll('.cal-sline > button').length, 2);
+  assert.ok(at([12, 1]).querySelector('.cal-sline > .w-label'));
+  // Medium: a short width keeps the arrows and drops the range.
+  assert.equal(at([3, 2]).querySelector('.cal-month-name'), null, 'no room for the range: arrows only');
+  assert.ok(at([6, 2]).querySelector('.cal-month-name'));
+  assert.match(at([12, 2]).querySelectorAll('.cal-stime')[3].textContent, /^7:30PM \+1$/, 'long: the first time, and how many more');
+  // Tall: a row per day / the week's list / seven columns of events.
+  assert.equal(at([3, 6]).querySelectorAll('.cal-sdrow').length, 7);
+  assert.deepEqual([...at([6, 6]).querySelectorAll('.cal-slist .cal-t')].map((t) => t.textContent),
+                   ['7:30 PM Nets vs Knicks', '10 AM Tour', '8 PM Concert']);
+  assert.equal(at([12, 6]).querySelectorAll('.cal-sweek .cal-col').length, 7);
+  assert.ok(at([12, 6]).querySelector('.cal-head .cal-skey'), 'long: the key in the header');
+});
+
+test('the venue strip can be pinned to one layout; auto follows the size', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  const data = { label: 'Barclays Center', view: 'week', strip: true, week_start: 0, layout: 'a row per day',
+    range: [window.calAdd(today, -10), window.calAdd(today, 30)], events: [{ date: today, title: '8 PM Show', series: 3 }] };
+  window.renderWidget(el, { type: 'ticketmaster.venue', shape: 'calendar', data }, { key: 'pin1', span: [12, 1] });
+  assert.ok(el.classList.contains('cal-strip-st'), 'pinned: a row per day, even one row high');
+  const auto = doc.createElement('div');
+  doc.body.appendChild(auto);
+  window.renderWidget(auto, { type: 'ticketmaster.venue', shape: 'calendar', data: { ...data, layout: 'auto' } }, { key: 'pin2', span: [12, 1] });
+  assert.ok(auto.classList.contains('cal-strip-ls'), 'auto: one row long is name and days');
+});
+
+test('chores have nine layouts by size: today on one line, a week of initials, a row per day; pinnable', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const evs = ['Toby', 'Cara', 'Sam'].map((n, i) => ({ date: today, title: 'x', initial: n[0], series: i + 1,
+    icon: '🐕', who: n, name: 'Chore ' + i }));
+  const at = (span, look) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, { type: 'choreboard.calendar', shape: 'calendar', data: { label: 'Chores', view: 'week',
+      events: evs, legend: [{ label: 'Toby', series: 1, id: 1 }], look: look || {} } },
+      { key: 'ch' + span.join('x') + JSON.stringify(look || {}), size: 'L', span });
+    return el;
+  };
+  const ss = at([3, 1]);
+  assert.equal(ss.dataset.calLayout, 'ss');
+  assert.equal(ss.querySelectorAll('.cal-cline .cal-pchip').length, 3, 'today\'s chores on one line');
+  assert.ok(at([6, 1]).querySelector('.cal-cline-h'), 'medium width says Today');
+  assert.equal(at([12, 1]).querySelectorAll('.cal-cdays .cal-cday').length, 7, 'long: the week of initials');
+  assert.equal(at([3, 6]).querySelectorAll('.cal-sdrow').length, 7, 'tall and narrow: a row per day');
+  assert.equal(at([3, 2]).querySelector('.cal-legend'), null, 'narrow: no key crushed into the header');
+  assert.ok(at([12, 2]).querySelector('.cal-week'), 'medium and long: the week');
+  assert.equal(at([12, 6], { layout: 'a row per day' }).dataset.calLayout, 'st', 'pinned');
+});
+
+test('the pop-up is the most detailed version unless pinned; the designer previews a pinned layout at once', async () => {
+  const { window } = await boot();
+  assert.equal(window.peekLayout({ data: { strip: true } }), 'columns', 'the venue strip pops up as columns');
+  assert.equal(window.peekLayout({ data: { strip: true, peek_layout: 'days and a list' } }), 'days and a list');
+  assert.equal(window.peekLayout({ data: { place: 'x' } }), null, 'weather: no size, so the full view');
+  assert.deepEqual(JSON.parse(JSON.stringify(window.peekOpts({ data: { peek_layout: 'card' } }, 3))),
+                   { key: 'def3', size: 'L', span: [10, 6] });
+  assert.equal(window.peekPayload({ data: { peek_layout: 'card' } }).data.layout, 'card');
+});
+
+test('changing a choice in the designer re-runs the preview', async () => {
+  const types = { types: [{ type: 'weather', title: 'Weather', app: '*', shape: 'weather', config_schema: {
+    location: { type: 'string', label: 'Place', required: true },
+    layout: { type: 'enum', label: 'Layout', default: 'auto', choices: ['auto', 'card', 'full'] } } }] };
+  let previews = 0;
+  const { window, doc } = await boot(APPS, null, (u) =>
+    u.startsWith('api/widgets/types') ? types :
+    u.startsWith('api/widgets/preview') ? (previews++, { type: 'weather', shape: 'weather', data: {
+      place: 'X', units: { temp: '°' }, current: { temp: 1, text: 'Clear', icon: 'clear', is_day: true },
+      hourly: [], daily: [{ date: '2026-12-01', hi: 2, lo: 0 }], layout: 'card' } }) : null);
+  window.widgetDesigner(null);
+  await settle(window, () => doc.querySelector('#wd-form [data-field=layout]'), 'form');
+  const sel = doc.querySelector('#wd-form [data-field=layout]');
+  sel.value = 'card';
+  sel.dispatchEvent(new window.Event('change'));
+  await settle(window, () => doc.querySelector('#wd-preview .wx-card'), 'previewed as the pinned layout');
+  assert.equal(previews, 1, 'one preview, no click needed');
 });
