@@ -114,6 +114,9 @@ def events(events_reply: dict[str, Any], mode: str = "none", a: str = "", b: str
         ev: dict[str, Any] = {"date": day, "title": f"{when} {e.get('name') or 'Event'}".strip(),
                               "sub": kind + (f" · {status}" if status in DEAD else ""),
                               "series": KINDS[k][1], "kind_key": k}
+        url = e.get("url")
+        if isinstance(url, str) and url.startswith("https://"):
+            ev["url"] = url              # its Ticketmaster page: details, tickets
         if status in DEAD:
             ev["struck"] = True
         out.append(ev)

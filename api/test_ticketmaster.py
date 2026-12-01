@@ -94,3 +94,14 @@ class History(unittest.TestCase):
         self.assertEqual(tm.history_start("2026-11-30", 1, "2026-10-01"), "2026-11-23")
         self.assertEqual(tm.history_start("2026-11-30", 8, None), "2026-11-30", "nothing kept yet: no stepping back")
         self.assertEqual(tm.history_start("2026-11-30", 0, "2026-10-01"), "2026-11-30", "history off")
+
+
+class EventLinks(unittest.TestCase):
+    def test_an_event_keeps_its_ticketmaster_page(self):
+        reply = {"_embedded": {"events": [
+            {"name": "Nets vs Knicks", "url": "https://www.ticketmaster.com/event/1",
+             "dates": {"start": {"localDate": "2026-12-02", "localTime": "19:30:00"}}},
+            {"name": "Odd", "url": "javascript:alert(1)", "dates": {"start": {"localDate": "2026-12-03"}}}]}}
+        evs = tm.events(reply)
+        self.assertEqual(evs[0]["url"], "https://www.ticketmaster.com/event/1")
+        self.assertNotIn("url", evs[1], "only an https link")

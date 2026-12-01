@@ -5821,3 +5821,31 @@ test('an admin saves their own widget to the defaults: replacing a shared one (a
   await settle(window, () => seen.some((r) => r.method === 'POST' && r.url === 'api/admin/widgets'), 'added');
   assert.equal(JSON.parse(seen.find((r) => r.method === 'POST' && r.url === 'api/admin/widgets').body).title, 'Tokyo time');
 });
+
+test('the combined week: the mark pops up each event in full with its page; the weather pops up the full weather widget', async () => {
+  const { window, doc } = await boot(APPS, null, (u) => (/^api\/widgets\/6\/data/.test(u) ? { type: 'weather', shape: 'weather', data: {
+    place: 'Brooklyn', units: { temp: '°F', wind: 'mph' }, current: { temp: 41, text: 'Clear', icon: 'clear', is_day: true, feels: 38 },
+    hourly: [{ t: '2026-12-01T10:00', temp: 41, icon: 'clear', is_day: true, text: 'Clear', pop: 0 }],
+    daily: [{ date: '2026-12-01', hi: 45, lo: 33, icon: 'clear', text: 'Clear', pop: 0 }] } } : null));
+  const day = window.calDay(new window.Date());
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: window.calParse(day).getDay(),
+    units: { temp: '°F' }, layout: 'week', weather_def: 6,
+    weather: { [day]: { icon: 'clear', hi: 45, lo: 33, text: 'Clear', pop: 0 } },
+    marks: [{ label: 'Barclays Center', icon: '🏟', events: [{ date: day, title: '7:30 PM Nets vs Knicks', sub: 'Sports · Basketball',
+                                                             url: 'https://www.ticketmaster.com/event/1' }] }], rows: [] } },
+    { key: 'wp1', size: 'L', span: [12, 4] });
+  const card = el.querySelector('.wk-card.cal-today');
+  card.querySelector('.wk-card-mark').dispatchEvent(new window.Event('focus'));
+  let pop = doc.querySelector('.cal-day-pop');
+  assert.match(pop.textContent, /7:30 PM Nets vs Knicks.*Sports · Basketball/);
+  assert.equal(pop.querySelector('a.wk-pop-link').getAttribute('href'), 'https://www.ticketmaster.com/event/1');
+  window.calDayClose();
+  card.querySelector('.wk-card-wx').dispatchEvent(new window.Event('focus'));
+  pop = doc.querySelector('.cal-day-pop');
+  assert.ok(pop.classList.contains('wk-wx-pop'));
+  await settle(window, () => pop.querySelector('.wk-wx-full .wx-temp'), 'the weather widget, drawn in full');
+  assert.match(pop.querySelector('.wk-wx-full').textContent, /Brooklyn/);
+  window.calDayClose();
+});

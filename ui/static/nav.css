@@ -1573,3 +1573,11 @@ ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .wd-promote { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); display:grid; gap:6px; }
 .wd-promote-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
 .wd-promote-row input { flex:1 1 140px; min-width:0; }
+/* The combined week's own pop-ups: an event's details; the weather, full size. */
+.cal-day-pop.wk-wx-pop { width:540px; max-width:calc(100vw - 16px); }
+.wk-wx-full { margin-top:6px; }
+.wk-wx-widget.widget { padding:8px 10px; }
+.cal-day-pop.wk-mark-pop { width:300px; }
+.wk-mark-pop .wk-pop-h { display:flex; align-items:center; gap:4px; }
+.wk-mark-ev { position:relative; }
+.wk-mark-ev .wk-pop-link { display:inline-block; margin-top:2px; }
