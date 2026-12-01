@@ -5693,3 +5693,41 @@ test('the combined week: the mark and the weather each pop up their own details;
   assert.match(doc.querySelector('.cal-day-pop').textContent, /Rain · 50°F \/ 40°F · 0\.4 in of rain/, 'what fell, not a chance');
   window.calDayClose();
 });
+
+test('free page: a drag box selects what it touches; dragging one moves them all; Remove takes them off', async () => {
+  const apps = placed({ sonarr: { x: 3, y: 1, override: { x: 3, y: 1 } }, books: { x: 6, y: 1, override: { x: 6, y: 1 } } });
+  const groups = [{ id: 'd1', name: 'D', kind: 'dynamic', x: 20, y: 0, w: 4, h: 2 }];
+  const { window, doc, seen } = await boot(USER, null, freeWith(groups, apps),
+    (w) => { w.localStorage.setItem('nav.layout', '7'); w.confirm = () => true; });
+  click(doc.getElementById('menu-btn'));
+  click(menuItem(doc, 'Edit layout'));
+  await settle(window, () => doc.body.classList.contains('edit-mode') && doc.querySelector('#widget-lib .wl-chip') &&
+                             doc.querySelector('ul.ugrid.free [data-key="app:sonarr"] .resize-handle'), 'edit');
+  const ul = doc.querySelector('ul.ugrid.free');
+  // jsdom has no layout: sonarr and books side by side, the growing group far right.
+  const at = (key, l) => { doc.querySelector(`[data-key="${key}"]`).getBoundingClientRect = () => ({ left: l, right: l + 50, top: 50, bottom: 90, width: 50, height: 40 }); };
+  at('app:sonarr', 100); at('app:books', 200); at('g:d1', 900);
+  const ev = (type, x, y, target) => (target || window).dispatchEvent(new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button: 0 }));
+  ev('pointerdown', 120, 20, ul); ev('pointermove', 220, 70); ev('pointerup', 220, 70);
+  assert.deepEqual([...window.FREE_SEL].sort(), ['app:books', 'app:sonarr'], 'the box touched two; the group is outside it');
+  assert.ok(doc.querySelector('[data-key="app:sonarr"]').classList.contains('sel'));
+  assert.match(doc.getElementById('sel-bar').textContent, /2 selected/);
+  // A move of the selection: sonarr to (2,1) carries books to (5,1).
+  assert.equal(window.selCheck({ key: 'app:sonarr' }, { x: 2, y: 1 }).ok, true);
+  assert.equal(window.selCheck({ key: 'app:sonarr' }, { x: 17, y: 0 }).ok, false, 'books would land in the growing group: refused');
+  assert.equal(window.selCheck({ key: 'g:d1' }, { x: 0, y: 0 }), null, 'not selected: an ordinary move');
+  const tilePuts = () => seen.filter((r) => r.url === 'api/layouts/7/tiles').map((r) => JSON.parse(r.body).tiles);
+  window.selMove({ key: 'app:sonarr' }, { x: 2, y: 1 });
+  await settle(window, () => tilePuts().length >= 2, 'both saved');
+  const moved = Object.assign({}, ...tilePuts());
+  assert.deepEqual([moved.sonarr.x, moved.sonarr.y, moved.books.x, moved.books.y], [2, 1, 5, 1]);
+  // Still selected after the redraw; Remove takes both back to the panel.
+  await settle(window, () => doc.getElementById('sel-remove'), 'the bar is still there');
+  const before = tilePuts().length;
+  click(doc.getElementById('sel-remove'));
+  await settle(window, () => tilePuts().length >= before + 2, 'removed');
+  const gone = Object.assign({}, ...tilePuts().slice(before));
+  assert.equal(gone.sonarr.x, null); assert.equal(gone.books.x, null);
+  assert.equal(window.FREE_SEL.size, 0);
+  assert.equal(doc.getElementById('sel-bar'), null, 'nothing selected: no bar');
+});
