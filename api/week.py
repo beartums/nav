@@ -21,9 +21,10 @@ from typing import Any
 def weather_days(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     data = (payload or {}).get("data") or {}
     out = {}
-    for d in data.get("daily") or []:
+    # Past days (what it was, with the rain that fell) and the forecast.
+    for d in (data.get("past") or []) + (data.get("daily") or []):
         if d.get("date"):
-            out[d["date"]] = {k: d.get(k) for k in ("icon", "hi", "lo", "text", "pop")}
+            out[d["date"]] = {k: d.get(k) for k in ("icon", "hi", "lo", "text", "pop", "rain")}
     return out
 
 

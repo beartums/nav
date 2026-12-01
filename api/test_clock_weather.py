@@ -91,3 +91,17 @@ class Weather(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PastDays(unittest.TestCase):
+    def test_past_days_are_kept_apart_so_daily_still_starts_today(self):
+        reply = {"current": {"time": "2026-12-01T10:00", "temperature_2m": 5, "weather_code": 0, "is_day": 1},
+                 "hourly": {"time": []},
+                 "daily": {"time": ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"],
+                           "temperature_2m_max": [8, 9, 10, 11], "temperature_2m_min": [1, 2, 3, 4],
+                           "precipitation_sum": [3.5, 0, 0, None], "weather_code": [61, 0, 0, 0]}}
+        p = payload(reply, "X", "metric")
+        self.assertEqual([d["date"] for d in p["past"]], ["2026-11-29", "2026-11-30"])
+        self.assertEqual(p["past"][0]["rain"], 3.5)
+        self.assertEqual(p["daily"][0]["date"], "2026-12-01", "the reading is still today's")
+        self.assertEqual(p["units"]["rain"], "mm")
