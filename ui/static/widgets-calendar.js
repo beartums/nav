@@ -453,7 +453,8 @@ function renderCalendar(el, d, o) {
   var chores = d.events.some(function (e) { return e.initial; }) || (Array.isArray(d.legend) && d.legend.length && d.legend[0].id != null);
   var clay = null;
   if (chores && mode === 'week' && o.size) {
-    clay = CHORE_FIXED[look.layout] || calStripSize(room, o.span).w + calStripSize(room, o.span).h;
+    var csz = calStripSize(room, o.span, null, CHORE_H);
+    clay = CHORE_FIXED[look.layout] || csz.w + csz.h;
     el.dataset.calLayout = clay;
     if (clay[1] === 's' || clay === 'st') {
       calChoreCompact(el, d, o, clay, room);
@@ -638,18 +639,23 @@ function calPillCell(day, evs, today) {
  *  arrows. ‹ › step a week while the data covers it. Hover or focus a day
  *  for what and when. */
 var STRIP_W = [260, 520];   // px of room: short | medium | long
-var STRIP_H = [44, 120];    // px of room: short | medium | tall
+// Height bands, px of room, from what each widget's layouts were measured to
+// need in Chrome (2026-12-01): below the first, one line; from the second, tall.
+var STRIP_H = [64, 140];    // the venue strip: a header and the days need ~64
+var CHORE_H = [46, 150];    // chores: a week of initials ~46; a row per day ~150
+var WX_H = [42, 118];       // weather: a card ~42; a big card ~118
 
 // The definition's Layout (ticketmaster.STRIP_LAYOUTS) -> width x height.
 var STRIP_FIXED = { 'days only': 'ss', 'days with arrows': 'ms', 'name and days': 'ls',
                     'days under a small header': 'sm', 'days under a header': 'mm', 'days with times': 'lm',
                     'a row per day': 'st', 'days and a list': 'mt', 'columns': 'lt' };
 
-function calStripSize(room, span, layout) {
+function calStripSize(room, span, layout, bands) {
   var fixed = STRIP_FIXED[layout];
   if (fixed) { return { w: fixed[0], h: fixed[1] }; }
+  var hb = bands || STRIP_H;
   var w = room.w < STRIP_W[0] ? 's' : room.w < STRIP_W[1] ? 'm' : 'l';
-  var h = (span && span[1] <= 1) || room.h < STRIP_H[0] ? 's' : room.h < STRIP_H[1] ? 'm' : 't';
+  var h = (span && span[1] <= 1) || room.h < hb[0] ? 's' : room.h < hb[1] ? 'm' : 't';
   return { w: w, h: h };
 }
 

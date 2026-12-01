@@ -5521,7 +5521,7 @@ test('the venue strip has a layout for each of short / medium / long width by sh
     return el;
   };
   // span -> room (jsdom estimates): w = 63c - 38, h = 43r - 34; one row is short.
-  const want = { 'ss': [3, 1], 'ms': [6, 1], 'ls': [12, 1], 'sm': [3, 2], 'mm': [6, 2], 'lm': [12, 2],
+  const want = { 'ss': [3, 1], 'ms': [6, 1], 'ls': [12, 1], 'sm': [3, 3], 'mm': [6, 3], 'lm': [12, 3],
                  'st': [3, 6], 'mt': [6, 6], 'lt': [12, 6] };
   for (const [lay, span] of Object.entries(want)) {
     assert.ok(at(span).classList.contains('cal-strip-' + lay), lay + ' at ' + span);
@@ -5531,9 +5531,9 @@ test('the venue strip has a layout for each of short / medium / long width by sh
   assert.equal(at([6, 1]).querySelectorAll('.cal-sline > button').length, 2);
   assert.ok(at([12, 1]).querySelector('.cal-sline > .w-label'));
   // Medium: a short width keeps the arrows and drops the range.
-  assert.equal(at([3, 2]).querySelector('.cal-month-name'), null, 'no room for the range: arrows only');
-  assert.ok(at([6, 2]).querySelector('.cal-month-name'));
-  assert.match(at([12, 2]).querySelectorAll('.cal-stime')[3].textContent, /^7:30PM \+1$/, 'long: the first time, and how many more');
+  assert.equal(at([3, 3]).querySelector('.cal-month-name'), null, 'no room for the range: arrows only');
+  assert.ok(at([6, 3]).querySelector('.cal-month-name'));
+  assert.match(at([12, 3]).querySelectorAll('.cal-stime')[3].textContent, /^7:30PM \+1$/, 'long: the first time, and how many more');
   // Tall: a row per day / the week's list / seven columns of events.
   assert.equal(at([3, 6]).querySelectorAll('.cal-sdrow').length, 7);
   assert.deepEqual([...at([6, 6]).querySelectorAll('.cal-slist .cal-t')].map((t) => t.textContent),
@@ -5608,4 +5608,15 @@ test('changing a choice in the designer re-runs the preview', async () => {
   sel.dispatchEvent(new window.Event('change'));
   await settle(window, () => doc.querySelector('#wd-preview .wx-card'), 'previewed as the pinned layout');
   assert.equal(previews, 1, 'one preview, no click needed');
+});
+
+test('a widget drawn before its cell is on the page redraws once from the room it really has', async () => {
+  const { window, doc } = await boot();
+  const src = window.fillWidget.toString();
+  assert.match(src, /_measured = /, 'a draw records whether it could measure');
+  // jsdom has no layout or ResizeObserver: check the decision itself.
+  const body = doc.createElement('div');
+  window.WIDGET_DATA[77] = { payload: { type: 'clock', shape: 'clock', data: { zones: [{ label: '', tz: null }], style: 'digital', date: true } } };
+  window.fillWidget(body, 77);
+  assert.equal(body._measured, false, 'off the page: a guess, to be redrawn when laid out');
 });

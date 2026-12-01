@@ -69,7 +69,15 @@ var WIDGET_RO = typeof ResizeObserver === 'function' ? new ResizeObserver(functi
     if (!body || !body.isConnected) { WIDGET_RO.unobserve(cell); return; }
     var w = Math.round(cell.clientWidth), h = Math.round(cell.clientHeight), was = cell._wSize;
     cell._wSize = [w, h];
-    if (!was || (Math.abs(was[0] - w) < 6 && Math.abs(was[1] - h) < 6)) { return; }
+    // The first sighting: the widget was drawn before its cell was on the
+    // page (widgetCell builds the cell, then it is placed), so it could only
+    // GUESS its room from its size name -- and a wider widget's bigger name
+    // guesses a taller box. Now that it's laid out, draw it from what it has.
+    if (!was) {
+      if (!body._measured && w > 0 && h > 0) { fillWidget(body, body._defId); }
+      return;
+    }
+    if (Math.abs(was[0] - w) < 6 && Math.abs(was[1] - h) < 6) { return; }
     clearTimeout(cell._wT);
     cell._wT = setTimeout(function () { if (body.isConnected) { fillWidget(body, body._defId); } }, 120);
   });
@@ -88,6 +96,9 @@ function fillWidget(body, defId) {
   // for a size past the largest -- see sizeBase in group-grid.js).
   // On screen, in 24-column cells: a widget lays itself out for its size, not its cell count.
   var span = ds.cols ? screenSpan([Number(ds.cols), Number(ds.rows)]) : undefined;
+  // Whether this draw could measure the real room (cellRoom): not while the
+  // cell is still being built off the page.
+  body._measured = !!(typeof measuredRoom === 'function' && measuredRoom(body));
   if (got && got.payload) {
     renderWidget(body, got.payload, { key: 'def' + defId, size: ds.base || ds.size, span: span,
                                       placement: ds.placement });

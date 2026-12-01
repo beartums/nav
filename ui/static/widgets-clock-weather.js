@@ -573,7 +573,7 @@ function renderWeather(el, d, opts) {
     var code = WX_FIXED[layout];
     if (!code) {
       code = (room.w < STRIP_W[0] ? 's' : room.w < STRIP_W[1] ? 'm' : 'l') +
-             (sp[1] <= 1 || room.h < STRIP_H[0] ? 's' : room.h < STRIP_H[1] ? 'm' : 't');
+             (sp[1] <= 1 || room.h < WX_H[0] ? 's' : room.h < WX_H[1] ? 'm' : 't');
     }
     el.dataset.wxLayout = code;
     if (code[1] === 's') { wxLine(el, d, room, code[0] === 'l'); return; }
