@@ -1561,3 +1561,11 @@ li.ftext > .ft-tools { position:absolute; top:3px; right:3px; display:flex; alig
   border-radius:6px; background:var(--card); border:1px solid var(--line); opacity:0; transition:opacity .12s; }
 li.ftext:hover > .ft-tools, li.ftext > .ft-tools:focus-within { opacity:1; }
 .ft-narrow { margin:8px 0; }
+
+/* --- collapsible groups (collapse.js) ----------------------------------------- */
+.fg-fold { border:0; background:none; color:var(--muted); font-size:12px; padding:0 4px 0 0; cursor:pointer; line-height:1; }
+.fg-fold:hover, .fg-fold:focus-visible { color:var(--fg); }
+li.fgroup.fg-folded > .fg-body { display:none; }
+li.fgroup.fg-folded { overflow:hidden; }
+ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
+.fg-btn.fg-collapsible.on { color:var(--accent); }

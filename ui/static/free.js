@@ -165,19 +165,29 @@ function renderFree() {
   ul.style.setProperty('--free-row', gridRowH() + 'px');
   ul.style.setProperty('--fg-title-h', (titleRows() * (gridRowH() + GRID_GAP) - GRID_GAP) + 'px');
   var bottom = 0;
+  // Collapsed groups (collapse.js): what they hide, and how far what is below
+  // them comes up. Null while arranging, or with nothing collapsed.
+  var fold = typeof foldPlan === 'function' ? foldPlan(items, groups) : null;
+  var upBy = function (key) { return fold ? fold.shift[key] || 0 : 0; };
   // Groups, then shapes in stacking order (shapes.js): within one layer the
   // later in the page is the higher.
   groups.filter(function (g) { return g.kind !== 'shape'; }).concat(shapesByZ()).forEach(function (g) {
+    if (fold && fold.hidden['g:' + g.id]) { return; }
     var el = g.kind === 'shape' ? shapeEl(g) : g.kind === 'text' ? textEl(g) : groupEl(g);
+    var gh = fold && fold.height[g.id] ? fold.height[g.id] : g.kind === 'shape' || g.kind === 'text' ? g.h : groupHeight(g);
+    var gy = g.y - upBy('g:' + g.id);
+    if (fold) { el.style.gridRow = (gy + 1) + ' / span ' + gh; }
     ul.appendChild(el);
-    bottom = Math.max(bottom, g.y + groupHeight(g));
+    bottom = Math.max(bottom, gy + gh);
   });
   items.forEach(function (it) {
+    if (fold && fold.hidden[it.key]) { return; }
     var el = freeItemEl(it, FREE_COLS);
+    var iy = it.y - upBy(it.key);
     el.style.gridColumn = (it.x + 1) + ' / span 1';
-    el.style.gridRow = (it.y + 1) + ' / span 1';
+    el.style.gridRow = (iy + 1) + ' / span 1';
     var span = applySpan(el, it.shape, it.size, FREE_COLS);
-    bottom = Math.max(bottom, it.y + span[1]);
+    bottom = Math.max(bottom, iy + span[1]);
     if (arranging()) { el.appendChild(resizeHandle(el, it, it.shape, '__free__')); }
     ul.appendChild(el);
   });
@@ -219,7 +229,11 @@ function groupEl(g) {
   name.className = 'fg-name';
   name.textContent = g.name || (arranging() ? 'Untitled group' : '');
   if (g.style) { applyTextStyle(name, g.style); head.classList.add('fg-styled'); }
+  // Collapsible (collapse.js): ▾/▸ to fold it; while arranging, whether it may be.
+  var fb = typeof foldButton === 'function' ? foldButton(g, el) : null;
+  if (fb && !arranging()) { head.appendChild(fb); }
   head.appendChild(name);
+  if (fb && arranging()) { head.appendChild(fb); }
   el.appendChild(head);
   if (g.kind === 'dynamic') {
     var m = groupMembers(g);

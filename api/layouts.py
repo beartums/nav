@@ -232,6 +232,8 @@ def clean_free_groups(raw: Any, cols: int = FREE_COLS) -> list[dict[str, Any]]:
         bg = clean_bg(g.get("bg"))
         if bg:
             item["bg"] = bg
+        if kind in ("static", "dynamic") and g.get("collapsible") is True:
+            item["collapsible"] = True                 # viewers may fold it to its title
         st = clean_text_style(g.get("style"))       # a group's title; a text block's text
         if st:
             item["style"] = st
