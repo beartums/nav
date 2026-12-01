@@ -366,6 +366,13 @@ function widgetDesigner(existing, placement, opts) {
         return;
       }
       typeSel.selectedIndex = at;
+    } else if (opts.type) {
+      // "+ Text" and the like: that type, ready to fill in.
+      var want = TYPES.map(function (t) { return t.type; }).indexOf(opts.type);
+      if (want >= 0) {
+        typeSel.selectedIndex = want;
+        if (!titleField.input.value.trim()) { titleField.input.value = TYPES[want].title || ''; }
+      }
     }
     buildForm();
     if (existing) { run(); }

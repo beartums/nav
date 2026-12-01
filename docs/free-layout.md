@@ -24,6 +24,15 @@ Status (2026-10-25):
   CLAIM (`image_uploads`: the same picture from two people is one image, two
   claims) and refused while the picture is a background anywhere, saying
   where. Tiles take a picture too (`image`, under a veil of the card).
+- v1.33.0: a picture is PLACED in its space -- `pos` [x, y] percent, `zoom`
+  100-500, `fit` cover / contain (clean_bg; defaults not stored) -- dragged in
+  a preview of the space in the picker, drawn live, saved on release
+  (photo.js). ✂ crops and resizes one of your uploads into a NEW upload (the
+  original stays). A free group's title takes a text style (`style`, with a
+  `shadow`: soft / strong / glow / outline). Shapes gain 14 outlines drawn
+  from points (clip-path fill, SVG outline with a non-scaling stroke) and a
+  photo fill (`look.img`, placed like a background; a fill colour over it is
+  a tint). "+ Text" in the panel makes a text block.
 - Dropped for now: keyboard moves. Later, maybe: free templates.
 
 ## The problem with today's grid
@@ -100,7 +109,10 @@ colours or an image reference; no new table for images (see below).
 ### Shapes (v1.24)
 
 A shape is a free group of kind `shape`: cells like a frame, plus a `look`
-(`form` rect / round / ellipse / hline / vline; `fill` and `line` a theme
+(`form` rect / round / ellipse / hline / vline, or one drawn from points --
+triangle, rtriangle, diamond, pentagon, hexagon, octagon, star, heart, arrow,
+chevron, parallelogram, trapezoid, cross, bubble; `img` a photo inside it,
+`{img, pos?, zoom?, fit?}` like a background; `fill` and `line` a theme
 colour, `ink` / `muted` / `card`, `#rrggbb` or none for transparent; `fill_a`
 opacity 0-100; `line_w` 0-16 px; `line_s` solid / dashed / dotted) and a `z`.
 

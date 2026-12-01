@@ -170,7 +170,11 @@ def clean_groups(raw: Any, what: str) -> list[str]:
 # within it. Shapes overlap anything; they hold nothing.
 FREE_GROUP_KINDS = ("static", "dynamic", "shape")
 FREE_GROUPS_MAX = 120
-SHAPE_FORMS = ("rect", "round", "ellipse", "hline", "vline")
+SHAPE_FORMS = ("rect", "round", "ellipse", "hline", "vline",
+               # Outlines drawn from points (shapes.js SHAPE_POINTS): a clip for the
+               # fill or photo, an SVG outline for the line.
+               "triangle", "rtriangle", "diamond", "pentagon", "hexagon", "octagon", "star",
+               "arrow", "chevron", "parallelogram", "trapezoid", "cross", "bubble", "heart")
 LINE_STYLES = ("solid", "dashed", "dotted")
 LINE_W_MAX = 16
 Z_MAX = 200
@@ -215,15 +219,19 @@ def clean_free_groups(raw: Any, cols: int = FREE_COLS) -> list[dict[str, Any]]:
         bg = clean_bg(g.get("bg"))
         if bg:
             item["bg"] = bg
+        st = clean_text_style(g.get("style"))       # the group's title
+        if st:
+            item["style"] = st
         out.append(item)
     return out
 
 
 def clean_look(v: Any, gid: str) -> dict[str, Any]:
-    """A shape's look: {form, fill?, fill_a, line?, line_w, line_s}. A colour
-    left out is none (transparent); fill_a is the fill's opacity, 0-100."""
+    """A shape's look: {form, fill?, fill_a, line?, line_w, line_s, img?}. A
+    colour left out is none (transparent); fill_a is the fill's opacity, 0-100.
+    `img` fills the shape with a photo, placed like a background (clean_bg)."""
     v = v if isinstance(v, dict) else {}
-    extra = set(v) - {"form", "fill", "fill_a", "line", "line_w", "line_s"}
+    extra = set(v) - {"form", "fill", "fill_a", "line", "line_w", "line_s", "img"}
     if extra:
         raise ValueError(f"shape {gid}: unknown look keys {sorted(extra)}")
     form = v.get("form") or "rect"
@@ -245,6 +253,16 @@ def clean_look(v: Any, gid: str) -> dict[str, Any]:
         c = c if c in SHAPE_INKS else clean_colour(c)
         if c:
             out[key] = c
+    if v.get("img") not in (None, "", {}):
+        if not isinstance(v["img"], dict):
+            raise ValueError(f"shape {gid}: img is a photo {{img, pos, zoom, fit}}")
+        try:
+            img = clean_bg(v["img"])
+        except ValueError as e:
+            raise ValueError(f"shape {gid}: {e}") from None
+        if img and img.get("img"):
+            img.pop("c", None)
+            out["img"] = img
     return out
 
 
@@ -277,15 +295,42 @@ def clean_image(img: Any) -> str | None:
     return img
 
 
+# Where a picture sits in its box: `pos` [x, y] is the point of the picture at
+# the same point of the box, in percent (CSS background-position; 50,50 is
+# centred); `zoom` scales it past the box's fit, in percent; `fit` is cover
+# (fill the box, cropping) or contain (all of it, with margins).
+IMG_FITS = ("cover", "contain")
+ZOOM_PCT = (100, 500)
+
+
 def clean_bg(v: Any) -> dict[str, Any] | None:
-    """{c?, img?} or None. Nothing set is None, so "no background" is one value."""
+    """{c?, img?, pos?, zoom?, fit?} or None. Nothing set is None, so "no
+    background" is one value. Placement keys are kept only with a picture,
+    and only when they differ from the default (centred, 100%, cover)."""
     if v in (None, {}, ""):
         return None
-    if not isinstance(v, dict) or set(v) - {"c", "img"}:
-        raise ValueError("a background is {c, img}")
+    if not isinstance(v, dict) or set(v) - {"c", "img", "pos", "zoom", "fit"}:
+        raise ValueError("a background is {c, img, pos, zoom, fit}")
     c = clean_colour(v.get("c"))
     img = clean_image(v.get("img"))
-    out = {k: x for k, x in (("c", c), ("img", img)) if x}
+    out: dict[str, Any] = {k: x for k, x in (("c", c), ("img", img)) if x}
+    pos, zoom, fit = v.get("pos"), v.get("zoom"), v.get("fit")
+    if pos is not None:
+        if (not isinstance(pos, list) or len(pos) != 2 or
+                any(not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 100 for n in pos)):
+            raise ValueError("a picture's position is [x, y], whole percents 0-100")
+    if zoom is not None:
+        if not isinstance(zoom, int) or isinstance(zoom, bool) or not ZOOM_PCT[0] <= zoom <= ZOOM_PCT[1]:
+            raise ValueError(f"a picture's zoom is a whole percent, {ZOOM_PCT[0]}-{ZOOM_PCT[1]}")
+    if fit not in (None, "") and fit not in IMG_FITS:
+        raise ValueError(f"a picture's fit is one of {list(IMG_FITS)}")
+    if img:
+        if pos is not None and pos != [50, 50]:
+            out["pos"] = list(pos)
+        if zoom not in (None, 100):
+            out["zoom"] = zoom
+        if fit not in (None, "", "cover"):
+            out["fit"] = fit
     return out or None
 
 
@@ -299,7 +344,10 @@ WEIGHTS = (300, 400, 500, 600, 700, 800)
 ALIGNS = ("left", "center", "right")
 CASES = ("none", "upper", "lower", "title")
 SIZE_PX = (8, 72)
-STYLE_KEYS = ("font", "size", "weight", "italic", "colour", "align", "case")
+# A drop shadow, by name: soft and strong lift the text, glow and outline
+# separate it from a busy photo behind (nav.css .ts-sh-*).
+SHADOWS = ("soft", "strong", "glow", "outline")
+STYLE_KEYS = ("font", "size", "weight", "italic", "colour", "align", "case", "shadow")
 # A tile's text has two parts; a group adds its heading.
 TILE_PARTS = ("name", "desc")
 GROUP_PARTS = ("heading", "name", "desc")
@@ -333,7 +381,7 @@ def clean_text_style(v: Any) -> dict[str, Any] | None:
         if not (isinstance(c, str) and HEX.match(c)):
             raise ValueError("a text colour is #rrggbb")
         out["colour"] = c.lower()
-    for key, allowed in (("align", ALIGNS), ("case", CASES)):
+    for key, allowed in (("align", ALIGNS), ("case", CASES), ("shadow", SHADOWS)):
         if v.get(key) not in (None, ""):
             if v[key] not in allowed:
                 raise ValueError(f"{key} is one of {', '.join(allowed)}")

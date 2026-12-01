@@ -181,8 +181,16 @@ function calPersonChip(e, level, withDetail) {
   init.style.background = calColor(e);
   init.textContent = e.initial || '?';
   line.appendChild(init);
-  if (level >= 2 && e.icon) { line.appendChild(div('cal-ic', e.icon)); }
-  if (level >= 3) { line.appendChild(div('cal-who', e.who || '')); }
+  // After the initial, the definition's "When space is short, show first":
+  // the person's name (default) or the chore's icon; then the other; then the
+  // chore's name. At full width the name keeps its room and the chore's
+  // name is the one cut short.
+  var nameFirst = !(ctx && ctx.d.look && ctx.d.look.first === 'chore');
+  if (nameFirst) { line.classList.add('cal-name-first'); }
+  var who = level >= (nameFirst ? 2 : 3) ? div('cal-who', e.who || '') : null;
+  var ic = level >= (nameFirst ? 3 : 2) && e.icon ? div('cal-ic', e.icon) : null;
+  if (ic) { line.appendChild(ic); }
+  if (who) { line.appendChild(who); }
   if (level >= 4) { line.appendChild(div('cal-t', (e.done ? '✓ ' : '') + (e.name || e.title || ''))); }
   c.appendChild(line);
   if (withDetail && e.detail) { c.appendChild(div('cal-s', e.detail)); }
@@ -252,7 +260,20 @@ function calAgenda(box, byDay, today, mode, sp, step) {
   }
 }
 
+// Under this much height for the days (px, the headline taken off) a week is
+// a row of pills: there is no room for a column header and a chip under it.
+var CAL_PILLS_H = 46;
+
 function calWeek(box, byDay, start, today, room) {
+  // People (chores) keep their row of initials while it fits: who is the point.
+  var anyPeople = Object.keys(byDay).some(function (k) { return calPeople(byDay[k]); });
+  if (room.h - 24 < (anyPeople ? 22 : CAL_PILLS_H)) {
+    // Shorter still: one line a pill, the date alone (the weekday on hover).
+    var pills = div('cal-strip cal-pills' + (room.h - 24 < 30 ? ' cal-pills-1' : ''));
+    for (var p = 0; p < 7; p++) { var pd = calAdd(start, p); pills.appendChild(calPillCell(pd, byDay[pd] || [], today)); }
+    box.appendChild(pills);
+    return;
+  }
   var grid = div('cal-week');
   // Subtitles where the busiest day still fits with them (a chip with its
   // sub is about 44px when the title wraps, 30 when it does not).
@@ -298,6 +319,9 @@ function calMonth(box, byDay, anchor, today, room) {
   // Rows share what is left under the header and weekday line.
   var cellH = (room.h - 24 - 14) / weeks;
   var lines = Math.floor((cellH - 14) / 14);
+  // Rows too short for a number and a mark: each day is its number, filled
+  // in its events' colour, the rest on hover.
+  if (cellH < 18) { grid.classList.add('cal-month-pills'); }
   for (var n = 0; n < weeks * 7; n++) {
     var d = new Date(start);
     d.setDate(start.getDate() + n);
@@ -307,7 +331,11 @@ function calMonth(box, byDay, anchor, today, room) {
                    (day < today ? ' cal-past' : '') + (day === today ? ' cal-today' : ''));
     var num = div('cal-n', String(d.getDate()));
     cell.appendChild(num);
-    if (evs.length && calPeople(evs)) {
+    if (evs.length && cellH < 18) {
+      var lit = evs.filter(function (e) { return !e.struck; });
+      if (lit.length) { cell.classList.add('cal-on'); cell.style.setProperty('--ev', calColor(lit[0])); }
+      calDayPeek(cell, day, evs, today);
+    } else if (evs.length && calPeople(evs)) {
       calDayPeek(cell, day, evs, today);
       // A person chip is ~17px; the overflow count rides beside the day number.
       calPersonCell(cell, evs, room.w / 7 - 6, Math.floor((cellH - 14) / 17), num);
@@ -416,7 +444,17 @@ function renderCalendar(el, d, o) {
   CAL_RENDER = { defId: String(o.key || '').replace(/^def/, ''), d: d };
   var ui = widgetUi(o.key);
   var mode = ui.cal || d.view || 'week';
+  el.classList.remove('w-tight');      // measured at the normal padding; tight is decided below
   var room = cellRoom(o, CAL_SPANS, el);
+  var look = d.look || {};
+  // Small: the widget's own padding comes down, and what it frees goes to the days.
+  var tight = !!o.size && (room.h < 140 || room.w < 300);
+  el.classList.toggle('w-tight', tight);
+  if (tight) { room = { w: room.w + 16, h: room.h + 14 }; }
+  // The headline and its controls above the days, or in a column beside them.
+  var side = look.title_pos === 'left' || look.title_pos === 'right' ? look.title_pos : null;
+  var headW = side ? Math.round(Math.max(96, Math.min(180, room.w * 0.28))) : 0;
+  var bodyRoom = side ? { w: room.w - headW - 8, h: room.h + 26 } : room;
   var today = calDay(new Date());
   var byDay = {}, kinds = {};
   // Legend people chosen (clicked): only their chores -- the ones they're
@@ -460,7 +498,7 @@ function renderCalendar(el, d, o) {
     head.appendChild(bell);
   }
   if (d.acting_as || d.can_act_as) { head.appendChild(calActAs(d, CAL_RENDER.defId)); }
-  if (!agenda) {
+  if (!agenda && look.legend !== false) {
     var legend = div('cal-legend');
     // The payload's own legend (choreboard: one entry per person), else the kinds present.
     var keyItems = Array.isArray(d.legend) && d.legend.length
@@ -495,11 +533,13 @@ function renderCalendar(el, d, o) {
     });
     head.appendChild(legend);
   }
-  head.appendChild(calNav(mode, step, sp, today, agenda, d, function (n) { CAL_STEP[skey] = n; redraw(); }, room.w));
+  head.appendChild(calNav(mode, step, sp, today, agenda, d, function (n) { CAL_STEP[skey] = n; redraw(); },
+                          side ? 0 : room.w));
   var tog = div('wx-toggle cal-toggle');
   tog.setAttribute('role', 'group');
   tog.setAttribute('aria-label', 'Calendar view');
-  var narrow = room.w < CAL_AGENDA_W;
+  var narrow = side ? headW < 150 : room.w < CAL_AGENDA_W;
+  var hoverSec = look.view_hover === 'off' ? 0 : Number(look.view_hover || 2);
   [['week', 'Week', 'W'], ['month', 'Month', 'M'], ['agenda', 'Agenda', 'A']].forEach(function (m) {
     var b = document.createElement('button');
     b.type = 'button';
@@ -510,26 +550,59 @@ function renderCalendar(el, d, o) {
     b.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
     b.addEventListener('click', function (ev) {
       ev.stopPropagation(); ev.preventDefault();
+      calViewPeekClose();
       widgetUi(o.key, { cal: m[0] });
       if (!o.key) { d = Object.assign({}, d, { view: m[0] }); }   // a preview keeps nothing
       CAL_STEP[skey] = 0;
       redraw();
     });
+    // Rest on another view's button: it opens over the widget after a moment.
+    if (hoverSec > 0 && m[0] !== mode) { calViewPeekOn(b, d, m[0], hoverSec); }
     tog.appendChild(b);
   });
   head.appendChild(tog);
-  el.appendChild(head);
 
   var box = div('cal-body');
   if (agenda) { calAgenda(box, byDay, today, mode, sp, step); }
-  else if (mode === 'month') { calMonth(box, byDay, sp[2], today, room); }
-  else { calWeek(box, byDay, sp[0], today, room); }
-  el.appendChild(box);
+  else if (mode === 'month') { calMonth(box, byDay, sp[2], today, bodyRoom); }
+  else { calWeek(box, byDay, sp[0], today, bodyRoom); }
+  el.classList.toggle('cal-side', !!side);
+  el.classList.toggle('cal-side-right', side === 'right');
+  if (side) {
+    var frame = div('cal-frame');
+    head.style.width = headW + 'px';
+    frame.appendChild(head);
+    frame.appendChild(box);
+    el.appendChild(frame);
+  } else {
+    el.appendChild(head);
+    el.appendChild(box);
+  }
   if (d.warnings && d.warnings.length) {
     var w = div('w-sub cal-warn', '⚠ ' + d.warnings.join(' · '));
     w.title = d.warnings.join('\n');
     el.appendChild(w);
   }
+}
+
+/** One day as a pill: weekday and date, FILLED in its events' colour when
+ *  something is on (two colours: split), the rest on hover. Used by the strip
+ *  and by a week too short for anything else. */
+function calPillCell(day, evs, today) {
+  var live = evs.filter(function (e) { return !e.struck; });
+  var cell = div('cal-sday' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : '') +
+                 (live.length ? ' cal-on' : ''));
+  cell.appendChild(div('cal-sdow', calParse(day).toLocaleDateString(undefined, { weekday: 'narrow' })));
+  cell.appendChild(div('cal-sn', String(calParse(day).getDate())));
+  if (live.length) {
+    var cols = [];
+    live.forEach(function (e) { var c = calColor(e); if (cols.indexOf(c) < 0) { cols.push(c); } });
+    cell.style.setProperty('--ev', cols[0]);
+    cell.style.setProperty('--ev2', cols[1] || cols[0]);
+  }
+  if (evs.length) { calDayPeek(cell, day, evs, today); }
+  else { cell.setAttribute('aria-label', calName(day, today, true) + ': nothing'); }
+  return cell;
 }
 
 /** ‹ the span › -- and Today, once stepped away. A step the data does not
@@ -580,25 +653,12 @@ function calStrip(el, d, o) {
   if (!thin) { el.appendChild(head); }
   var row = div('cal-strip');
   for (var i = 0; i < 7; i++) {
-    var day = calAdd(start, i), evs = byDay[day] || [];
     // On or off: a day with something on is FILLED in its kind's colour (two
     // kinds: split diagonally), not dotted -- the question is "is there
     // something", and a filled day answers it across the room. Cancelled
     // events don't light a day; they still show in its popover.
-    var live = evs.filter(function (e) { return !e.struck; });
-    var cell = div('cal-sday' + (day === today ? ' cal-today' : '') + (day < today ? ' cal-past' : '') +
-                   (live.length ? ' cal-on' : ''));
-    cell.appendChild(div('cal-sdow', calParse(day).toLocaleDateString(undefined, { weekday: 'narrow' })));
-    cell.appendChild(div('cal-sn', String(calParse(day).getDate())));
-    if (live.length) {
-      var cols = [];
-      live.forEach(function (e) { var c = calColor(e); if (cols.indexOf(c) < 0) { cols.push(c); } });
-      cell.style.setProperty('--ev', cols[0]);
-      cell.style.setProperty('--ev2', cols[1] || cols[0]);
-    }
-    if (evs.length) { calDayPeek(cell, day, evs, today); }
-    else { cell.setAttribute('aria-label', calName(day, today, true) + ': nothing'); }
-    row.appendChild(cell);
+    var day = calAdd(start, i);
+    row.appendChild(calPillCell(day, byDay[day] || [], today));
   }
   el.appendChild(row);
   // The key: the payload's kinds (only those on in some week it covers).
@@ -643,6 +703,50 @@ function calNav(mode, step, sp, today, agenda, d, go, roomW) {
   if (step !== 0) { nav.appendChild(btn('Today', 'Back to today', 0, true)); }
   return nav;
 }
+
+/* --- another view on hover ----------------------------------------------------
+ * Resting on Week / Month / Agenda (not the one showing) opens that view over
+ * the widget after the definition's delay; leaving both closes it. It is a
+ * look, not a switch: a click on the button still switches. */
+var CAL_VPEEK = null;       // { el, timer, closing }
+
+function calViewPeekClose() {
+  if (!CAL_VPEEK) { return; }
+  clearTimeout(CAL_VPEEK.timer); clearTimeout(CAL_VPEEK.closing);
+  if (CAL_VPEEK.el) { CAL_VPEEK.el.remove(); }
+  CAL_VPEEK = null;
+}
+
+function calViewPeekOn(btn, d, mode, secs) {
+  function later() {
+    if (!CAL_VPEEK) { return; }
+    clearTimeout(CAL_VPEEK.closing);
+    CAL_VPEEK.closing = setTimeout(calViewPeekClose, 250);
+  }
+  btn.addEventListener('mouseenter', function () {
+    if (CAL_VPEEK && CAL_VPEEK.btn === btn) { clearTimeout(CAL_VPEEK.closing); return; }
+    calViewPeekClose();
+    CAL_VPEEK = { btn: btn, timer: setTimeout(function () {
+      if (!btn.isConnected || !CAL_VPEEK || CAL_VPEEK.btn !== btn) { return; }
+      var pop = div('widget cal-vpeek');
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', mode[0].toUpperCase() + mode.slice(1) + ' view');
+      pop.style.width = Math.min(640, window.innerWidth - 16) + 'px';
+      document.body.appendChild(pop);
+      var look = Object.assign({}, d.look || {}, { view_hover: 'off', title_pos: 'top' });
+      renderCalendar(pop, Object.assign({}, d, { view: mode, look: look }), {});
+      var r = btn.getBoundingClientRect();
+      var w = pop.offsetWidth || 640, h = pop.offsetHeight || 340;
+      pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+      pop.style.top = (r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
+      pop.addEventListener('mouseenter', function () { if (CAL_VPEEK) { clearTimeout(CAL_VPEEK.closing); } });
+      pop.addEventListener('mouseleave', later);
+      CAL_VPEEK.el = pop;
+    }, secs * 1000) };
+  });
+  btn.addEventListener('mouseleave', later);
+}
+document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { calViewPeekClose(); } });
 
 /* --- actions: what the viewer may do with a chore ---------------------------
  * The payload says, per chore, what THIS viewer may do (`can`, decided by the

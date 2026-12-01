@@ -4,7 +4,7 @@
 // after groups.js (applyTextStyle, groupParents, groupStyleOf) and editor.js
 // (the tile editor uses styleControls), before main.js.
 //
-// A style is {font, size, weight, italic, colour, align, case}, every key
+// A style is {font, size, weight, italic, colour, align, case, shadow}, every key
 // optional; unset inherits (tile <- group <- page). api/layouts.py checks the
 // same closed set. A group's style has three parts: its heading, and the
 // default for its tiles' names and descriptions.
@@ -47,6 +47,7 @@ function styleControls(current, inherited) {
   pick('Weight', [[300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold'],
                   [800, 'Extra bold']], 'weight', true);
   pick('Case', [['none', 'As typed'], ['upper', 'UPPER'], ['lower', 'lower'], ['title', 'Title Case']], 'case');
+  pick('Shadow', [['soft', 'Soft shadow'], ['strong', 'Strong shadow'], ['glow', 'Glow'], ['outline', 'Outline']], 'shadow');
 
   // Italic and alignment: pressed buttons, not checkboxes (the pressed state
   // is the value; press again to go back to inherited).
@@ -147,6 +148,30 @@ function groupStyleDialog(cat) {
   });
   foot.appendChild(cancel); foot.appendChild(save);
   d.box.appendChild(foot);
+}
+
+/** A free group's title style (free.js): one style, applied as you change
+ *  it, saved with the page's groups on Save. */
+function freeGroupStyleDialog(g, onDone) {
+  var d = smallDialog('Title style' + (g.name ? ': ' + g.name : ''));
+  var ctl = styleControls(g.style, {});
+  d.box.appendChild(ctl.el);
+  var foot = document.createElement('div');
+  foot.className = 'smalldlg-foot';
+  var cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', d.close);
+  var save = document.createElement('button');
+  save.type = 'button'; save.textContent = 'Save'; save.id = 'fgstyle-save';
+  save.addEventListener('click', function () {
+    var v = ctl.value();
+    if (v) { g.style = v; } else { delete g.style; }
+    d.close();
+    onDone();
+  });
+  foot.appendChild(cancel); foot.appendChild(save);
+  d.box.appendChild(foot);
+  return d;
 }
 
 /** Put a group inside another (or back at the top). One level: a group that

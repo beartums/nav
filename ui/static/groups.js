@@ -273,6 +273,14 @@ var TEXT_FONTS = {
   condensed: '"Arial Narrow", "Roboto Condensed", "Helvetica Neue Condensed", system-ui, sans-serif'
 };
 var TEXT_CASES = { none: 'none', upper: 'uppercase', lower: 'lowercase', title: 'capitalize' };
+// layouts.py SHADOWS. Built from the page's own colours where it can, so a
+// glow is light in dark mode and dark in light mode.
+var TEXT_SHADOWS = {
+  soft: '0 1px 3px rgba(0,0,0,.45)',
+  strong: '0 2px 4px rgba(0,0,0,.75), 0 0 1px rgba(0,0,0,.9)',
+  glow: '0 0 6px var(--bg), 0 0 12px var(--bg), 0 0 2px var(--bg)',
+  outline: '-1px -1px 0 var(--bg), 1px -1px 0 var(--bg), -1px 1px 0 var(--bg), 1px 1px 0 var(--bg)'
+};
 
 /** Put a text style on an element (inline, so it beats size-specific CSS). */
 function applyTextStyle(el, st) {
@@ -284,6 +292,7 @@ function applyTextStyle(el, st) {
   if (st.colour) { el.style.color = st.colour; }
   if (st.align) { el.style.textAlign = st.align; el.style.display = 'block'; }
   if (st.case && TEXT_CASES[st.case]) { el.style.textTransform = TEXT_CASES[st.case]; }
+  if (st.shadow && TEXT_SHADOWS[st.shadow]) { el.style.textShadow = TEXT_SHADOWS[st.shadow]; }
 }
 
 /** A tile's effective style for `part` (name|desc): its group's, then its own. */
