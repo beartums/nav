@@ -5754,7 +5754,7 @@ test('free page: a drag box selects what it touches; dragging one moves them all
 test('a collapsible group folds to its title; what is below comes up as far as nothing blocks it', async () => {
   // Frame g1 (cols 0-7, rows 0-5) is collapsible and folded; sonarr sits in it.
   // books (cols 7-8) is under g1 AND under the growing group d1 (cols 8-15,
-  // rows 4-5), which stays put: so books stays put too.
+  // rows 4-5), which stays put: books comes up only until it meets d1.
   const apps = placed({ sonarr: { x: 1, y: 2 }, books: { x: 7, y: 7 } });
   const groups = [{ id: 'g1', name: 'Fold me', kind: 'static', x: 0, y: 0, w: 8, h: 6, collapsible: true },
                   { id: 'd1', name: 'D', kind: 'dynamic', x: 8, y: 4, w: 8, h: 2 }];
@@ -5769,8 +5769,9 @@ test('a collapsible group folds to its title; what is below comes up as far as n
   const tr = window.titleRows();
   assert.equal(g1.style.gridRow, `1 / span ${tr}`, 'folded: its title alone');
   assert.equal(doc.querySelector('[data-key="app:sonarr"]'), null, 'what is in the frame is hidden with it');
-  assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], '8',
-               'books stays: part of it is under the growing group, which stays put');
+  const d1Bottom = 4 + window.groupHeight(window.freeGroup('d1'));
+  assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], String(d1Bottom + 1),
+               'books comes up only until it meets the growing group above part of it');
   // Open it: everything back where it is stored.
   click(g1.querySelector('.fg-fold'));
   await settle(window, () => doc.querySelector('[data-key="app:sonarr"]'), 'open');
@@ -5875,4 +5876,25 @@ test('Save to a template: a new one or over one of the same kind, and what becom
   await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/to-template'), 'sent');
   assert.deepEqual(JSON.parse(seen.find((r) => r.url === 'api/layouts/7/to-template').body),
                    { name: 'Free shared', widgets: 'update', target: 3 });
+});
+
+test('folding: empty space above part of a thing does not hold it; only something it would meet does', async () => {
+  // A wide header (cols 0-37, rows 0-6), then two folded groups side by side
+  // with a one-column gap (cols 3-12 and 14-21, rows 8-22), then a group under
+  // both and the gap (cols 4-19, row 23), and a widget under that (row 30).
+  const apps = placed({ books: { x: 1, y: 30 } });
+  const groups = [{ id: 'hd', name: 'Header', kind: 'static', x: 0, y: 0, w: 38, h: 7 },
+                  { id: 'me', name: 'Media', kind: 'static', x: 3, y: 8, w: 10, h: 15, collapsible: true },
+                  { id: 'rq', name: 'Requests', kind: 'static', x: 14, y: 8, w: 8, h: 15, collapsible: true },
+                  { id: 'ph', name: 'Photos', kind: 'static', x: 4, y: 23, w: 16, h: 7 }];
+  const { window, doc } = await boot(USER, null, freeWith(groups, apps), (w) => {
+    w.localStorage.setItem('nav.layout', '7');
+    w.localStorage.setItem('nav.fold.7', JSON.stringify({ me: 1, rq: 1 }));
+  });
+  await settle(window, () => doc.querySelector('li.fgroup[data-key="g:ph"]'), 'drawn');
+  const tr = window.titleRows(), freed = 15 - tr;
+  assert.equal(doc.querySelector('li.fgroup[data-key="g:ph"]').style.gridRow.split(' /')[0], String(23 - freed + 1),
+               'Photos comes up under the folded titles, though the header is above the gap between them');
+  assert.equal(doc.querySelector('[data-key="app:books"]').style.gridRow.split(' /')[0], String(30 - freed + 1),
+               'and what is below it follows');
 });
