@@ -123,6 +123,38 @@ def events(events_reply: dict[str, Any], mode: str = "none", a: str = "", b: str
     return uniq
 
 
+def gone_from_future(stored: list[tuple[str, str]], fresh: list[dict[str, Any]], today: str) -> list[tuple[str, str]]:
+    """Stored (day, title) after today that this fetch no longer lists:
+    cancelled or moved, so they never happened -- dropped from the history.
+    Today and before are left alone: Ticketmaster stops listing an event once
+    it has started, which is not the same as it not happening."""
+    listed = {(e["date"], e["title"]) for e in fresh}
+    return [k for k in stored if k[0] > today and k not in listed]
+
+
+def with_history(fresh: list[dict[str, Any]], past: list[dict[str, Any]], today: str) -> list[dict[str, Any]]:
+    """The events to serve: what nav saw before today (the log), then what
+    Ticketmaster lists now; one per day and title, in date order."""
+    seen, out = set(), []
+    for e in [p for p in past if p["date"] < today] + fresh:
+        k = (e["date"], e["title"])
+        if k not in seen:
+            seen.add(k)
+            out.append(e)
+    out.sort(key=lambda e: e["date"])
+    return out
+
+
+def history_start(window_first: str, weeks: int, earliest: str | None) -> str:
+    """How far back the widget may step: `weeks` before the fetched window,
+    but not before the first day nav has anything for -- an empty week before
+    the log began would say "nothing on" when nav simply wasn't looking."""
+    back = (dt.date.fromisoformat(window_first) - dt.timedelta(weeks=weeks)).isoformat()
+    if not weeks or not earliest:
+        return window_first
+    return max(back, min(earliest, window_first))
+
+
 def window(today: dt.date, week_start: int) -> tuple[str, str]:
     """[the start of this week, DAYS on], as Discovery wants them (UTC, Z).
     A day's slack each side for the venue's zone."""

@@ -70,3 +70,27 @@ class Ticketmaster(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class History(unittest.TestCase):
+    """Ticketmaster drops events once they've happened; nav keeps what it saw."""
+
+    def test_a_future_event_no_longer_listed_is_forgotten_a_past_one_is_not(self):
+        stored = [("2026-11-20", "7 PM Nets"), ("2026-12-01", "8 PM Show"),
+                  ("2026-12-05", "7 PM Moved"), ("2026-12-06", "1 PM Kept")]
+        fresh = [{"date": "2026-12-06", "title": "1 PM Kept"}]
+        self.assertEqual(tm.gone_from_future(stored, fresh, "2026-12-01"), [("2026-12-05", "7 PM Moved")],
+                         "today and before stay: unlisted because they started, not because they didn't happen")
+
+    def test_history_comes_first_and_once(self):
+        past = [{"date": "2026-11-20", "title": "7 PM Nets"}, {"date": "2026-12-03", "title": "future copy"}]
+        fresh = [{"date": "2026-12-02", "title": "8 PM Show"}, {"date": "2026-12-02", "title": "8 PM Show"}]
+        got = tm.with_history(fresh, past, "2026-12-01")
+        self.assertEqual([e["title"] for e in got], ["7 PM Nets", "8 PM Show"],
+                         "only the past comes from the log; the listing is the truth for what's ahead")
+
+    def test_stepping_back_stops_where_the_log_starts(self):
+        self.assertEqual(tm.history_start("2026-11-30", 8, "2026-11-16"), "2026-11-16")
+        self.assertEqual(tm.history_start("2026-11-30", 1, "2026-10-01"), "2026-11-23")
+        self.assertEqual(tm.history_start("2026-11-30", 8, None), "2026-11-30", "nothing kept yet: no stepping back")
+        self.assertEqual(tm.history_start("2026-11-30", 0, "2026-10-01"), "2026-11-30", "history off")

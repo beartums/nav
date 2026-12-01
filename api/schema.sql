@@ -405,3 +405,18 @@ CREATE TABLE IF NOT EXISTS job_runs (
 );
 CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS job_runs_by_time ON job_runs (started_at DESC);
+
+-- Venue history (providers.VenueEvents): Ticketmaster drops an event from its
+-- API once it has happened (checked 2026-12-01: 0 events in any past window),
+-- so nav keeps what it saw. Every fetch upserts the events listed; a FUTURE
+-- event no longer listed is deleted (cancelled or moved, it never happened);
+-- past ones stay until older than the widget keeps. `source` is the venue and
+-- the widget's time filter, so differently-filtered widgets don't mix.
+CREATE TABLE IF NOT EXISTS event_log (
+    source   TEXT        NOT NULL,
+    day      DATE        NOT NULL,
+    title    TEXT        NOT NULL,
+    data     JSONB       NOT NULL,                -- the calendar event as served
+    seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (source, day, title)
+);

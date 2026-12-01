@@ -32,6 +32,12 @@ import widgets
 import weather
 from widgets import EVERYONE, SHAPES, ActionError, Provider, register
 
+# Set by app.py at startup: keeps the events a source listed, so a widget can
+# show what has passed after its upstream stops listing it. Called as
+#   await EVENT_LOG(source, events, today, keep_from) -> (past events, earliest day)
+# None (tests, no database): no history.
+EVENT_LOG: Any = None
+
 # The calendar widgets' "Week starts" setting: the payload's week_start
 # (0 Sunday … 6 Saturday), which the page uses for week and month views.
 WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
@@ -993,6 +999,9 @@ class VenueEvents(Provider):
                         "choices": list(ticketmaster.FILTERS)},
         "time_from": {"type": "string", "label": "Time (or from), e.g. 18:00", "default": ""},
         "time_to": {"type": "string", "label": "To (for 'between')", "default": ""},
+        # Ticketmaster drops events once they've happened; nav keeps what it saw.
+        "history_weeks": {"type": "enum", "label": "Weeks back you can step (nav keeps what it saw)",
+                          "default": "8", "choices": ["0", "4", "8", "12", "26"]},
     }
     presets = [{"title": "Barclays Center", "config": {"label": "Barclays Center", "venue": "Barclays Center",
                                                        "week_start": "sunday"}}]
@@ -1037,7 +1046,18 @@ class VenueEvents(Provider):
         evs = ticketmaster.events(r.json(), mode, a, b)
         first = (dt.date.fromisoformat(frm[:10]) + dt.timedelta(days=1)).isoformat()
         last = (dt.date.fromisoformat(to[:10]) - dt.timedelta(days=2)).isoformat()
-        return {"label": config["label"], "view": "week", "events": evs, "warnings": [],
+        weeks = int(config.get("history_weeks") or 0)
+        warnings: list[str] = []
+        if EVENT_LOG is not None:
+            today = dt.date.today().isoformat()
+            keep = (dt.date.fromisoformat(first) - dt.timedelta(weeks=max(weeks, 4))).isoformat()
+            try:
+                past, earliest = await EVENT_LOG(f"ticketmaster:{vid}:{mode}:{a}:{b}", evs, today, keep)
+                evs = ticketmaster.with_history(evs, past if weeks else [], today)
+                first = ticketmaster.history_start(first, weeks, earliest)
+            except Exception as exc:  # noqa: BLE001 -- the history is extra; the listing still shows
+                warnings.append(f"history: {type(exc).__name__}")
+        return {"label": config["label"], "view": "week", "events": evs, "warnings": warnings,
                 "range": [first, last], "strip": True, "week_start": start, "legend": ticketmaster.legend(evs)}
 
 
