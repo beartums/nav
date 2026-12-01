@@ -2919,6 +2919,8 @@ test('the widget palette: one list, the type as a tag, no filter on a packed lay
   const nas = [...doc.querySelectorAll('#widget-lib li')].find((li) => li.querySelector('.wl-name').textContent === 'NAS used');
   assert.equal(nas.querySelector('.wl-where').textContent, 'in 2 groups');
 
+  // On the admin page a placed widget can be edited: the library's own.
+  assert.ok(doc.querySelector('.widget-cell[data-placement="10"] .w-edit'), 'admin mode: ✎ on each placed widget');
   // Remove from a group is per placement, from the widget itself.
   const x = doc.querySelector('.widget-cell[data-placement="10"] .w-remove');
   assert.ok(x, 'admin mode puts a remove control on each placed widget');
@@ -5789,4 +5791,33 @@ test('arranging: a group is made collapsible from its title, and is drawn open',
   await settle(window, () => seen.some((r) => r.url === 'api/layouts/7/free-groups'), 'saved');
   assert.equal(JSON.parse(seen.filter((r) => r.url === 'api/layouts/7/free-groups').pop().body).groups[0].collapsible, true);
   assert.ok(!doc.querySelector('li.fgroup').classList.contains('fg-folded'), 'arranging: drawn open, where it is stored');
+});
+
+test('an admin saves their own widget to the defaults: replacing a shared one (audience kept) or as a new one', async () => {
+  const types = { types: [{ type: 'clock', title: 'Clock', app: '*', shape: 'clock', config_schema: {
+    zones: { type: 'string', label: 'Clocks', default: '' } } }] };
+  const { window, doc, seen } = await boot(APPS, null, (u) => (u.startsWith('api/widgets/types') ? types :
+    /^api\/admin\/widgets/.test(u) ? { ok: true, id: 9 } : null));
+  window.IS_ADMIN = true;
+  window.WIDGETS.defs[3] = { id: 3, title: 'World clocks', type: 'clock', mine: false, audience: ['family'], config: {} };
+  window.WIDGETS.defs[8] = { id: 8, title: 'My clock', type: 'clock', mine: true, config: { zones: 'Tokyo' } };
+  window.widgetDesigner(window.WIDGETS.defs[8]);
+  await settle(window, () => doc.getElementById('wd-promote-target'), 'the defaults part');
+  const target = doc.getElementById('wd-promote-target');
+  assert.deepEqual([...target.options].map((o) => o.textContent), ['As a new shared widget', 'Replace \u201cWorld clocks\u201d']);
+  // Replace: the shared one keeps its audience; renamed here.
+  window.confirm = () => true;
+  target.value = '3'; target.dispatchEvent(new window.Event('change'));
+  assert.equal(doc.getElementById('wd-promote-name').value, 'World clocks');
+  doc.getElementById('wd-promote-name').value = 'Clocks';
+  click(doc.getElementById('wd-promote-go'));
+  await settle(window, () => seen.some((r) => r.method === 'PUT' && r.url === 'api/admin/widgets/3'), 'replaced');
+  assert.deepEqual(JSON.parse(seen.find((r) => r.url === 'api/admin/widgets/3').body),
+                   { type: 'clock', title: 'Clocks', config: { zones: 'Tokyo' }, audience: ['family'] });
+  // New: a POST by the name given.
+  target.value = ''; target.dispatchEvent(new window.Event('change'));
+  doc.getElementById('wd-promote-name').value = 'Tokyo time';
+  click(doc.getElementById('wd-promote-go'));
+  await settle(window, () => seen.some((r) => r.method === 'POST' && r.url === 'api/admin/widgets'), 'added');
+  assert.equal(JSON.parse(seen.find((r) => r.method === 'POST' && r.url === 'api/admin/widgets').body).title, 'Tokyo time');
 });

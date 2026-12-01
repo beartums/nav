@@ -1569,3 +1569,7 @@ li.fgroup.fg-folded > .fg-body { display:none; }
 li.fgroup.fg-folded { overflow:hidden; }
 ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .fg-btn.fg-collapsible.on { color:var(--accent); }
+/* Save to the defaults (widget-designer.js). */
+.wd-promote { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); display:grid; gap:6px; }
+.wd-promote-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.wd-promote-row input { flex:1 1 140px; min-width:0; }

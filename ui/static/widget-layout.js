@@ -301,6 +301,19 @@ function widgetCell(p, tag, size) {
         widgetDesigner(def, p.id);
       });
       cell.appendChild(ed);
+    } else if (ADMIN_MODE && !def.missing) {
+      // The admin page arranges the shared layout: its widgets are the
+      // library's, so editing one changes it wherever it is used.
+      var ea = document.createElement('button');
+      ea.type = 'button';
+      ea.className = 'w-edit';
+      ea.textContent = '\u270e';
+      ea.title = 'Edit this widget (it changes everywhere it is used)';
+      ea.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        widgetDesigner(def);
+      });
+      cell.appendChild(ea);
     }
   }
   return cell;

@@ -110,6 +110,15 @@ function widgetDesigner(existing, placement, opts) {
     editorBody.appendChild(audNote);
   }
   editorBody.appendChild(actions);
+  // An admin's own widget can go to the defaults: replace a shared one of the
+  // same type (its audience kept), or become a new shared one by a name.
+  var promote = null;
+  if (IS_ADMIN && existing && (existing.mine || inPlace)) {
+    promote = document.createElement('div');
+    promote.className = 'wd-promote';
+    promote.id = 'wd-promote';
+    editorBody.appendChild(promote);
+  }
   var preview = document.createElement('div');
   preview.id = 'wd-preview';
   editorBody.appendChild(preview);
@@ -150,6 +159,7 @@ function widgetDesigner(existing, placement, opts) {
     lastTemplate = null;
     if (!t) { return; }
     desc.textContent = t.description || '';
+    buildPromote(t);
     Object.keys(t.config_schema).forEach(function (name) {
       var spec = t.config_schema[name];
       var lab = document.createElement('label');
@@ -336,6 +346,82 @@ function widgetDesigner(existing, placement, opts) {
     var body = document.createElement('div');
     box.appendChild(body);
     renderWidget(body, payload, opts);
+  }
+
+  /** The "Save to the defaults" part, for the type chosen. */
+  function buildPromote(t) {
+    if (!promote) { return; }
+    promote.innerHTML = '';
+    if (!t) { return; }
+    var h = document.createElement('strong');
+    h.textContent = 'Save to the defaults';
+    promote.appendChild(h);
+    var why = document.createElement('div');
+    why.className = 'note';
+    why.textContent = 'Put this widget, as it is in this form, in the shared library everyone starts from.';
+    promote.appendChild(why);
+    var shared = Object.keys(WIDGETS.defs).map(function (k) { return WIDGETS.defs[k]; })
+      .filter(function (d) { return d && !d.mine && !d.missing && d.type === t.type; })
+      .sort(function (a, b) { return String(a.title).localeCompare(String(b.title)); });
+    var target = document.createElement('select');
+    target.id = 'wd-promote-target';
+    target.setAttribute('aria-label', 'Where it goes');
+    var asNew = document.createElement('option');
+    asNew.value = '';
+    asNew.textContent = 'As a new shared widget';
+    target.appendChild(asNew);
+    shared.forEach(function (d) {
+      var o = document.createElement('option');
+      o.value = String(d.id);
+      o.textContent = 'Replace \u201c' + d.title + '\u201d';
+      target.appendChild(o);
+    });
+    var name = document.createElement('input');
+    name.type = 'text';
+    name.id = 'wd-promote-name';
+    name.setAttribute('aria-label', 'Its name in the library');
+    name.value = titleField.input.value.trim() || existing.title || '';
+    // Edited in place from a shared one: replacing that one is the likely aim.
+    if (!existing.mine && shared.some(function (d) { return d.id === existing.id; })) {
+      target.value = String(existing.id);
+      name.value = existing.title;
+    }
+    target.addEventListener('change', function () {
+      // Replacing keeps the shared one's name unless you change it here.
+      var d = shared.filter(function (x) { return String(x.id) === target.value; })[0];
+      name.value = d ? d.title : (titleField.input.value.trim() || existing.title || '');
+    });
+    var go = document.createElement('button');
+    go.type = 'button';
+    go.id = 'wd-promote-go';
+    go.textContent = 'Save to the defaults';
+    var said = document.createElement('div');
+    said.className = 'note';
+    said.setAttribute('role', 'status');
+    go.addEventListener('click', function () {
+      var nm = name.value.trim();
+      if (!nm) { said.textContent = 'Give it a name.'; return; }
+      var d = shared.filter(function (x) { return String(x.id) === target.value; })[0];
+      if (d && !confirm('Replace \u201c' + d.title + '\u201d for everyone with this widget?')) { return; }
+      var body = { type: t.type, title: nm, config: config(), audience: d ? (d.audience || []) : [] };
+      go.disabled = true;
+      said.textContent = 'Saving\u2026';
+      send(d ? 'PUT' : 'POST', 'api/admin/widgets' + (d ? '/' + d.id : ''), body)
+        .then(function () {
+          said.textContent = d ? 'Replaced \u201c' + d.title + '\u201d' + (nm !== d.title ? ', now called \u201c' + nm + '\u201d' : '') + '.'
+                               : 'Saved to the defaults as \u201c' + nm + '\u201d.';
+          return reloadWidgets();
+        })
+        .catch(function (e) { said.textContent = e.message; })
+        .then(function () { go.disabled = false; });
+    });
+    var row = document.createElement('div');
+    row.className = 'wd-promote-row';
+    row.appendChild(target);
+    row.appendChild(name);
+    row.appendChild(go);
+    promote.appendChild(row);
+    promote.appendChild(said);
   }
 
   function run() {
