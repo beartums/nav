@@ -135,6 +135,20 @@ class Shapes(unittest.TestCase):
         self.assertNotIn("img", got[0]["look"], "placement without a picture is nothing")
 
 
+class TextBlocks(unittest.TestCase):
+    def test_a_text_block_is_plain_text_on_the_page_with_a_style(self):
+        g = {"id": "t1", "kind": "text", "x": 2, "y": 3, "w": 8, "h": 2, "name": "ignored",
+             "text": "Pick up\r\nmilk\x07", "style": {"size": 20, "shadow": "soft"}, "bg": {"c": "blue"}}
+        got = layouts.clean_free_groups([g])[0]
+        self.assertEqual(got["text"], "Pick up\nmilk", "line breaks kept, control characters dropped")
+        self.assertEqual(got["style"], {"size": 20, "shadow": "soft"})
+        self.assertEqual(got["bg"], {"c": "blue"})
+        self.assertEqual(got["name"], "")
+        for bad in ({"text": 5}, {"text": "x" * 4001}):
+            with self.assertRaises(ValueError, msg=bad):
+                layouts.clean_free_groups([{**g, **bad}])
+
+
 class FreeGroupStyle(unittest.TestCase):
     def test_a_group_title_takes_a_text_style_with_a_shadow(self):
         g = {"id": "g1", "kind": "static", "x": 0, "y": 0, "w": 4, "h": 3, "name": "Kitchen",

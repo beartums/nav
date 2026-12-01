@@ -70,7 +70,7 @@ function freeSelectable(ul) {
 function selRect(key) {
   if (key.indexOf('g:') === 0) {
     var g = freeGroup(key.slice(2));
-    return g ? { x: g.x, y: g.y, w: g.w, h: g.kind === 'shape' ? g.h : groupHeight(g), what: g.kind, g: g } : null;
+    return g ? { x: g.x, y: g.y, w: g.w, h: g.kind === 'shape' || g.kind === 'text' ? g.h : groupHeight(g), what: g.kind, g: g } : null;
   }
   var it = freeItems().filter(function (x) { return x.key === key; })[0];
   if (!it) { return null; }
@@ -89,6 +89,9 @@ function selMoving() {
     freeItems().forEach(function (it) {
       var ir = itemRect(it);
       if (ir.x >= r.x && ir.y >= r.y && ir.x + ir.w <= r.x + r.w && ir.y + ir.h <= r.y + r.h) { keys[it.key] = 1; }
+    });
+    freeGroups().forEach(function (t) {
+      if (t.kind === 'text' && t.x >= r.x && t.y >= r.y && t.x + t.w <= r.x + r.w && t.y + t.h <= r.y + r.h) { keys['g:' + t.id] = 1; }
     });
   });
   return Object.keys(keys);
@@ -110,12 +113,13 @@ function selPlan(dx, dy) {
     if (n.x < 0 || n.y < 0 || n.x + n.w > FREE_COLS) { ok = false; return; }
     if (r.what === 'shape') { return; }
     var hitItem = still.some(function (it) { return overlaps(n, itemRect(it)); });
-    var hitGroup = function (onlyDynamic) {
-      return stillGroups.some(function (g) { return (!onlyDynamic || g.kind === 'dynamic') && overlaps(n, groupRect(g)); });
+    var hitGroup = function (kinds) {
+      return stillGroups.some(function (g) { return kinds.indexOf(g.kind) >= 0 && overlaps(n, groupRect(g)); });
     };
-    if (r.what === 'item' && (hitItem || hitGroup(true))) { ok = false; }
-    if (r.what === 'static' && hitGroup(false)) { ok = false; }
-    if (r.what === 'dynamic' && (hitItem || hitGroup(false))) { ok = false; }
+    // freeFits' rules: a text block is placed like a tile.
+    if ((r.what === 'item' || r.what === 'text') && (hitItem || hitGroup(['dynamic', 'text']))) { ok = false; }
+    if (r.what === 'static' && hitGroup(['static', 'dynamic'])) { ok = false; }
+    if (r.what === 'dynamic' && (hitItem || hitGroup(['static', 'dynamic', 'text']))) { ok = false; }
   });
   return { ok: ok, moves: moves };
 }

@@ -116,14 +116,16 @@ function freeFits(rect, what, skip) {
   if (what === 'shape') { return true; }            // a shape may lie over or under anything
   var items = freeItems(), groups = freeGroups().filter(function (g) { return g.kind !== 'shape'; });
   var hitsItem = items.some(function (it) { return it.key !== skip && overlaps(rect, itemRect(it)); });
-  var hitsGroup = function (onlyDynamic) {
+  // A text block (textblocks.js) is placed like a tile: it may sit in a
+  // frame, not on a tile, a growing group or another text block.
+  var hitsGroup = function (kinds) {
     return groups.some(function (g) {
-      return 'g:' + g.id !== skip && (!onlyDynamic || g.kind === 'dynamic') && overlaps(rect, groupRect(g));
+      return 'g:' + g.id !== skip && kinds.indexOf(g.kind) >= 0 && overlaps(rect, groupRect(g));
     });
   };
-  if (what === 'item') { return !hitsItem && !hitsGroup(true); }
-  if (what === 'static') { return !hitsGroup(false); }
-  return !hitsGroup(false) && !hitsItem;             // dynamic
+  if (what === 'item' || what === 'text') { return !hitsItem && !hitsGroup(['dynamic', 'text']); }
+  if (what === 'static') { return !hitsGroup(['static', 'dynamic']); }
+  return !hitsGroup(['static', 'dynamic', 'text']) && !hitsItem;             // dynamic
 }
 
 /** Kept for callers that ask about plain items. */
@@ -166,7 +168,7 @@ function renderFree() {
   // Groups, then shapes in stacking order (shapes.js): within one layer the
   // later in the page is the higher.
   groups.filter(function (g) { return g.kind !== 'shape'; }).concat(shapesByZ()).forEach(function (g) {
-    var el = g.kind === 'shape' ? shapeEl(g) : groupEl(g);
+    var el = g.kind === 'shape' ? shapeEl(g) : g.kind === 'text' ? textEl(g) : groupEl(g);
     ul.appendChild(el);
     bottom = Math.max(bottom, g.y + groupHeight(g));
   });
@@ -400,7 +402,7 @@ function groupResizeHandle(el, g) {
     var w0 = g.w, h0 = g.h, done = false;
     if (h.setPointerCapture) { try { h.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic */ } }
     function move(e) {
-      var shape = g.kind === 'shape';
+      var shape = g.kind === 'shape' || g.kind === 'text';      // no title row: down to one row
       var w = Math.max(shape ? 1 : 2, Math.min(FREE_COLS - g.x, Math.round((b.width + e.clientX - sx + GRID_GAP) / (colW + GRID_GAP))));
       var hh = g.kind === 'dynamic' ? g.h : Math.max(shape ? 1 : titleRows() + 1, Math.round((b.height + e.clientY - sy + GRID_GAP) / (gridRowH() + GRID_GAP)));
       var keep = { w: g.w, h: g.h };
@@ -430,8 +432,10 @@ function groupResizeHandle(el, g) {
  *  between groups share a grid. */
 function renderFreeNarrow(items, groups) {
   // Shapes are drawn on the cells; in reading order there are none to draw on.
-  groups = groups.filter(function (g) { return g.kind !== 'shape'; });
+  var texts = groups.filter(function (g) { return g.kind === 'text'; });
+  groups = groups.filter(function (g) { return g.kind !== 'shape' && g.kind !== 'text'; });
   var blocks = [];
+  texts.forEach(function (t) { if (t.text) { blocks.push({ y: t.y, x: t.x, text: t }); } });
   var inFrame = {};
   groups.forEach(function (g) {
     var members;
@@ -459,6 +463,14 @@ function renderFreeNarrow(items, groups) {
     loose = null;
   }
   blocks.forEach(function (b) {
+    if (b.text) {
+      flush();
+      var tb = textBody(b.text);
+      tb.classList.add('ft-narrow');
+      if (b.text.bg) { paintBg(tb, b.text.bg, 16, '--card', 0.45); }
+      out.appendChild(tb);
+      return;
+    }
     if (b.item) {
       loose = loose || { tiles: [], widgets: [] };
       (b.item.kind === 'app' ? loose.tiles : loose.widgets).push(b.item.kind === 'app' ? b.item.a : b.item.p);
@@ -525,6 +537,7 @@ function draggedThing() {
   if (DRAG.newWidget) { return { key: 'new', what: 'item', span: s('unknown', null) }; }
   if (DRAG.newGroup) { return { key: 'newgroup', what: 'static', span: [8, 4] }; }
   if (DRAG.newShape) { return { key: 'newshape', what: 'shape', span: [Math.round(FREE_COLS / 4), 3 * rowScale()] }; }
+  if (DRAG.newText) { return { key: 'newtext', what: 'text', span: [Math.max(4, Math.round(FREE_COLS / 4)), 2 * rowScale()] }; }
   if (DRAG.fgroup) {
     var g = freeGroup(DRAG.fgroup);
     return g ? { key: 'g:' + g.id, what: g.kind, span: [g.w, groupHeight(g)], group: g } : null;
@@ -609,9 +622,9 @@ function acceptFreeDrops(ul) {
     if (!r) { return; }
     ev.preventDefault();
     var slug = DRAG.slug, wid = DRAG.widget, def = DRAG.def, fresh = DRAG.newWidget,
-        newGroup = DRAG.newGroup, gid = DRAG.fgroup, newShape = DRAG.newShape;
+        newGroup = DRAG.newGroup, gid = DRAG.fgroup, newShape = DRAG.newShape, newText = DRAG.newText;
     DRAG.slug = null; DRAG.widget = null; DRAG.def = null; DRAG.newWidget = false;
-    DRAG.newGroup = false; DRAG.fgroup = null; DRAG.newShape = false;
+    DRAG.newGroup = false; DRAG.fgroup = null; DRAG.newShape = false; DRAG.newText = false;
     if (typeof selMove === 'function' && selMove(r.t, r)) { return; }     // the selection, together
     if (!r.ok) { return; }                         // the ghost was red: refused, nothing moves
     if (slug) {
@@ -636,6 +649,8 @@ function acceptFreeDrops(ul) {
       saveFreeGroups();
     } else if (newShape) {
       addShape(r.x, r.y, r.w, r.h);
+    } else if (newText) {
+      addText(r.x, r.y, r.w, r.h);
     } else if (gid) {
       moveGroup(freeGroup(gid), r.x, r.y);
     }
@@ -653,6 +668,12 @@ function moveGroup(g, x, y) {
         writes.push(leaveGroup(it.key, it.x + dx, it.y + dy));
       }
     });
+    // Text written in the frame goes with it too.
+    freeGroups().forEach(function (t) {
+      if (t.kind === 'text' && t.x >= g.x && t.y >= g.y && t.x + t.w <= g.x + g.w && t.y + t.h <= g.y + g.h) {
+        t.x += dx; t.y += dy;
+      }
+    });
   }
   g.x = x; g.y = y;
   render();
@@ -660,7 +681,7 @@ function moveGroup(g, x, y) {
 }
 
 /** The effect a drop answers with: the one the current drag started with. */
-function dropEffectFor() { return DRAG.def || DRAG.newWidget || DRAG.newGroup || DRAG.newShape ? 'copy' : 'move'; }
+function dropEffectFor() { return DRAG.def || DRAG.newWidget || DRAG.newGroup || DRAG.newShape || DRAG.newText ? 'copy' : 'move'; }
 
 function newGroupId() { return Math.random().toString(36).slice(2, 10) || 'g' + Date.now().toString(36); }
 
