@@ -33,6 +33,11 @@ Status (2026-10-25):
   from points (clip-path fill, SVG outline with a non-scaling stroke) and a
   photo fill (`look.img`, placed like a background; a fill colour over it is
   a tint). "+ Text" in the panel makes a text block.
+- v1.35.0: many at once (select.js). While arranging, a drag on empty page
+  draws a box; what it touches is selected (Shift/Ctrl adds). Dragging any
+  selected thing moves them all (a fixed frame carries what sits in it),
+  refused as a whole where anything would overlap; Remove (or Delete) takes
+  them off the page. Escape clears.
 - Dropped for now: keyboard moves. Later, maybe: free templates.
 
 ## The problem with today's grid

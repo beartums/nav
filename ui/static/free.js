@@ -183,6 +183,7 @@ function renderFree() {
   ul.style.gridTemplateRows = 'repeat(' + rows + ', ' + gridRowH() + 'px)';
   ul.dataset.rows = rows;
   if (arranging()) { acceptFreeDrops(ul); }
+  if (typeof freeSelectable === 'function') { freeSelectable(ul); }     // select.js
   out.appendChild(ul);
 }
 
@@ -568,6 +569,9 @@ function acceptFreeDrops(ul) {
     var rect = { x: Math.min(c[0], FREE_COLS - w), y: c[1], w: w, h: t.span[1] };
     rect.ok = freeFits(rect, t.what, t.key);
     rect.t = t;
+    // A selected thing dragged with others: the whole selection must fit (select.js).
+    var many = typeof selCheck === 'function' ? selCheck(t, rect) : null;
+    if (many) { rect.ok = many.ok; }
     return rect;
   }
   ul.addEventListener('dragenter', function (ev) { if (draggedThing()) { ev.preventDefault(); } });
@@ -608,6 +612,7 @@ function acceptFreeDrops(ul) {
         newGroup = DRAG.newGroup, gid = DRAG.fgroup, newShape = DRAG.newShape;
     DRAG.slug = null; DRAG.widget = null; DRAG.def = null; DRAG.newWidget = false;
     DRAG.newGroup = false; DRAG.fgroup = null; DRAG.newShape = false;
+    if (typeof selMove === 'function' && selMove(r.t, r)) { return; }     // the selection, together
     if (!r.ok) { return; }                         // the ghost was red: refused, nothing moves
     if (slug) {
       var a = APPS.filter(function (x) { return x.slug === slug; })[0];
