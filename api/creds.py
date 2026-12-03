@@ -83,6 +83,15 @@ APPS: dict[str, dict[str, Any]] = {
     "affine": {"label": "AFFiNE", "auth": "bearer", "test": "", "url": "http://affine.affine.svc.cluster.local:3010"},
     "pingvin": {"label": "Pingvin Share", "auth": "bearer", "test": "",
                 "url": "http://pingvin-share.tools.svc.cluster.local:3000"},
+    # No API keys in Calibre-Web: an admin's username:password (its sign-in form).
+    "calibre-web": {"label": "Calibre-Web", "auth": "bearer", "test": "",
+                    "url": "http://calibre-web.tools.svc.cluster.local:8083"},
+    # The local admin's username:password (OIDC mode keeps one), or SHELFMARK_API_KEY.
+    "shelfmark": {"label": "Shelfmark", "auth": "bearer", "test": "",
+                  "url": "http://shelfmark.tools.svc.cluster.local:8084"},
+    # The admin token, read only: who has a vault, never what is in it.
+    "vaultwarden": {"label": "Vaultwarden", "auth": "bearer", "test": "",
+                    "url": "http://vaultwarden.vaultwarden.svc.cluster.local"},
     "immich": {"label": "Immich", "auth": "x-api-key", "test": "/api/users/me",
                "url": "http://immich-server.immich.svc.cluster.local:2283"},
     "filebrowser": {"label": "FileBrowser", "auth": "bearer", "test": "/api/users",
@@ -104,7 +113,8 @@ APPS: dict[str, dict[str, Any]] = {
 # Connections no widget uses: only read for their accounts (appaccounts.py),
 # so they're on the User management page and not Integrations.
 ACCOUNTS_ONLY = {"jellyseerr", "jellyfin", "plex", "audiobookshelf", "navidrome", "immich",
-                 "filebrowser", "grafana", "paperless", "music-assistant", "memos", "aurral", "affine", "pingvin"}
+                 "filebrowser", "grafana", "paperless", "music-assistant", "memos", "aurral", "affine", "pingvin",
+                 "calibre-web", "shelfmark", "vaultwarden"}
 
 STORED: dict[str, dict[str, Any]] = {}
 

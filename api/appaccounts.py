@@ -23,6 +23,7 @@ of nav's tested modules; the adapters' fetches import httpx when called.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any, Awaitable, Callable
 
 # How an app's accounts come to exist, which decides what "missing" means.
@@ -460,6 +461,193 @@ async def _pingvin(client: Any, base: str, key: str) -> list[dict[str, Any]]:
             for u in r.json()]
 
 
+# --- session-cookie helpers (apps with no API keys: sign in, keep the cookies) -------
+# Calibre-Web limits sign-ins to 3 a minute and 40 a day per username, Shelfmark locks
+# out after 10 failures, Vaultwarden's admin session lasts 20 minutes: so a sign-in's
+# cookies are kept per (app, address, login) and reused; a refusal signs in again, once.
+SESSIONS: dict[tuple[str, str, str, int], tuple[float, dict[str, str]]] = {}
+SESSION_TTL = {"calibre-web": 6 * 3600, "shelfmark": 6 * 3600, "vaultwarden": 15 * 60}
+
+
+def _cookie_header(jar: dict[str, str]) -> dict[str, str]:
+    return {"Cookie": "; ".join(f"{k}={v}" for k, v in jar.items())} if jar else {}
+
+
+def _jar(r: Any, jar: dict[str, str] | None = None) -> dict[str, str]:
+    out = dict(jar or {})
+    out.update({k: v for k, v in (getattr(r, "cookies", None) or {}).items()})
+    return out
+
+
+async def _session(app: str, client: Any, base: str, login: str, secret: str,
+                   sign_in: Callable[[], Awaitable[dict[str, str]]], fresh: bool = False) -> dict[str, str]:
+    import time
+    k = (app, base, login, hash(secret))
+    hit = SESSIONS.get(k)
+    if hit and not fresh and time.monotonic() - hit[0] < SESSION_TTL[app]:
+        return hit[1]
+    jar = await sign_in()
+    SESSIONS[k] = (time.monotonic(), jar)
+    return jar
+
+
+def _signed_out(r: Any) -> bool:
+    """401/403, or a redirect to a sign-in page (a redirect elsewhere is a form's success)."""
+    if r.status_code in (401, 403):
+        return True
+    loc = ((getattr(r, "headers", None) or {}).get("location") or "").lower()
+    return r.status_code in (301, 302, 303, 307) and "login" in loc
+
+
+class _Form(HTMLParser):
+    """The fields a browser would submit from the first <form>: hidden and text values,
+    checked boxes, each select's chosen option. Calibre-Web's forms are plain HTML."""
+    def __init__(self) -> None:
+        super().__init__()
+        self.fields: dict[str, str] = {}
+        self._select: str | None = None
+        self._first: str | None = None
+        self._picked = False
+        self.alerts: list[str] = []
+        self._alert = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = {k: (v or "") for k, v in attrs}
+        if tag == "input" and a.get("name"):
+            kind = a.get("type", "text").lower()
+            if kind in ("checkbox", "radio"):
+                if "checked" in a:
+                    self.fields[a["name"]] = a.get("value") or "on"
+            elif kind not in ("submit", "button", "file", "image", "reset"):
+                self.fields[a["name"]] = a.get("value", "")
+        elif tag == "select" and a.get("name"):
+            self._select, self._first, self._picked = a["name"], None, False
+        elif tag == "option" and self._select:
+            v = a.get("value", "")
+            if self._first is None:
+                self._first = v
+            if "selected" in a:
+                self.fields[self._select], self._picked = v, True
+        elif "alert-danger" in a.get("class", "") or "alert-error" in a.get("class", ""):
+            self._alert = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "select" and self._select:
+            if not self._picked and self._first is not None:
+                self.fields[self._select] = self._first
+            self._select = None
+        elif tag == "div":
+            self._alert = False
+
+    def handle_data(self, data: str) -> None:
+        if self._alert and data.strip():
+            self.alerts.append(data.strip())
+
+
+def _form(html: str) -> _Form:
+    f = _Form()
+    f.feed(html or "")
+    return f
+
+
+async def _cwa_sign_in(client: Any, base: str, user: str, password: str) -> dict[str, str]:
+    # cps/web.py login_post: a CSRF-protected form (Flask-WTF); success is a redirect away
+    # from /login, with the session (and remember_token) cookies.
+    page = await client.get(base + "/login")
+    jar = _jar(page)
+    token = _form(page.text).fields.get("csrf_token", "")
+    r = await client.post(base + "/login", data={"username": user, "password": password, "csrf_token": token,
+                                                 "remember_me": "on"}, headers=_cookie_header(jar))
+    loc = (getattr(r, "headers", None) or {}).get("location", "")
+    if r.status_code not in (301, 302, 303) or "/login" in loc:
+        raise ValueError("Calibre-Web refused the sign-in (wrong login:password, or rate limited: 3 a minute)")
+    return _jar(r, jar)
+
+
+async def cwa_call(client: Any, base: str, key: str, method: str, path: str, data: Any = None) -> Any:
+    """One Calibre-Web call as the admin in the key, with kept cookies; signed out -> once more."""
+    user, password = _login(key, "Calibre-Web")
+    for fresh in (False, True):
+        jar = await _session("calibre-web", client, base, user, password,
+                             lambda: _cwa_sign_in(client, base, user, password), fresh)
+        h = _cookie_header(jar)
+        r = await (client.get(base + path, headers=h) if method == "get"
+                   else client.post(base + path, data=data, headers=h))
+        if not _signed_out(r) or fresh or method == "post":
+            return r
+    raise AssertionError("unreachable")
+
+
+async def _calibre_web(client: Any, base: str, key: str) -> list[dict[str, Any]]:
+    # cps/admin.py list_users: GET /ajax/listusers, admins only, paged (limit=0 would be 0
+    # rows). `role` is a bit mask: 1 admin, 32 the anonymous Guest (not a person).
+    r = await cwa_call(client, base, key, "get", "/ajax/listusers?offset=0&limit=100000&sort=id&order=asc")
+    if _signed_out(r):
+        raise ValueError("Calibre-Web: the key's login is not an admin")
+    r.raise_for_status()
+    return [account(login=u.get("name"), email=u.get("email"), admin=bool(int(u.get("role") or 0) & 1), id=u.get("id"))
+            for u in (r.json() or {}).get("rows") or [] if not int(u.get("role") or 0) & 32]
+
+
+async def _shelfmark_jar(client: Any, base: str, key: str) -> dict[str, str]:
+    # core/auth_routes.py api_login: JSON {username, password} -> session cookie.
+    user, password = _login(key, "Shelfmark")
+    r = await client.post(base + "/api/auth/login", json={"username": user, "password": password})
+    r.raise_for_status()
+    return _jar(r)
+
+
+async def _shelfmark(client: Any, base: str, key: str) -> list[dict[str, Any]]:
+    # core/admin_routes.py: GET /api/admin/users, admin session or SHELFMARK_API_KEY (Bearer).
+    # A key with ":" is a local admin's username:password (OIDC mode keeps one).
+    if ":" in key:
+        user, password = _login(key, "Shelfmark")
+        r = None
+        for fresh in (False, True):
+            jar = await _session("shelfmark", client, base, user, password,
+                                 lambda: _shelfmark_jar(client, base, key), fresh)
+            r = await client.get(base + "/api/admin/users", headers=_cookie_header(jar))
+            if not _signed_out(r):
+                break
+    else:
+        r = await client.get(base + "/api/admin/users", headers={"Authorization": f"Bearer {key}"})
+    r.raise_for_status()
+    return [account(login=u.get("username"), email=u.get("email"), name=u.get("display_name"),
+                    admin=u.get("role") == "admin", disabled=u.get("is_active") is False,
+                    note="local password account" if u.get("auth_source") == "builtin" else "", id=u.get("id"))
+            for u in r.json()]
+
+
+async def _vaultwarden_jar(client: Any, base: str, token: str) -> dict[str, str]:
+    # src/api/admin.rs post_admin_login: form token=<ADMIN_TOKEN> -> VW_ADMIN cookie.
+    r = await client.post(base + "/admin", data={"token": token})
+    jar = _jar(r)
+    if "VW_ADMIN" not in jar:
+        raise ValueError("Vaultwarden refused the admin token (the plain token, not its argon2 hash)")
+    return jar
+
+
+async def _vaultwarden(client: Any, base: str, key: str) -> list[dict[str, Any]]:
+    # src/api/admin.rs get_users_json: GET /admin/users. Each user also carries its
+    # encrypted vault keys: never kept, never logged. _status 0 enabled, 1 invited, 2 disabled.
+    r = None
+    for fresh in (False, True):
+        jar = await _session("vaultwarden", client, base, "admin", key,
+                             lambda: _vaultwarden_jar(client, base, key), fresh)
+        r = await client.get(base + "/admin/users", headers=_cookie_header(jar))
+        if not _signed_out(r):
+            break
+    r.raise_for_status()
+    out = []
+    for u in r.json():
+        status = int(u.get("_status") or 0)
+        out.append(account(login=u.get("email"), email=u.get("email"), name=u.get("name"),
+                           disabled=status == 2 or u.get("userEnabled") is False,
+                           last_seen=_recent(u.get("lastActive")),
+                           note="invited, not yet signed up" if status == 1 else "", id=u.get("id")))
+    return out
+
+
 adapter(Adapter("mealie", "Mealie", "mealie", ("mealie",), "first", _mealie,
                 "an admin's API token (profile → API Tokens)", signin="header"))
 adapter(Adapter("seerr", "Seerr", "seerr", ("seerr",), "first", _seerr, "the API key (Settings → General)", signin="plex"))
@@ -491,6 +679,12 @@ adapter(Adapter("affine", "AFFiNE", "affine", ("affine",), "first", _affine,
                 "an admin's email:password (AFFiNE has no API tokens; the account needs a password)", login="email", signin="oidc"))
 adapter(Adapter("pingvin", "Pingvin Share", "pingvin", ("share",), "manual", _pingvin,
                 "an admin's username:password (Pingvin has no API tokens; no TOTP)", login="username", signin="own"))
+adapter(Adapter("calibre-web", "Calibre-Web", "calibre-web", ("books",), "manual", _calibre_web,
+                "an admin's username:password (Calibre-Web has no API keys)", login="username", signin="header"))
+adapter(Adapter("shelfmark", "Shelfmark", "shelfmark", ("shelfmark",), "first", _shelfmark,
+                "the local admin's username:password, or SHELFMARK_API_KEY", signin="oidc"))
+adapter(Adapter("vaultwarden", "Vaultwarden", "vaultwarden", ("passwords",), "manual", _vaultwarden,
+                "the admin token (plain, as typed on /admin); read only", signin="own"))
 
 
 def signin_of(key: str, env: str = "") -> str:
@@ -706,6 +900,24 @@ async def _make_seerr_from_plex(client: Any, base: str, key: str, p: dict[str, A
     r.raise_for_status()
 
 
+async def _make_calibre_web(client: Any, base: str, key: str, p: dict[str, Any], pw: str) -> None:
+    # cps/admin.py new_user: the "Add new user" form, submitted as the admin's browser would:
+    # its defaults (sidebar, language, default roles) as the page offers them, then the
+    # person. The USERNAME is their email: header sign-in (X-authentik-email) looks the
+    # username up, not the email field, and a mismatch fails without saying so.
+    page = await cwa_call(client, base, key, "get", "/admin/user/new")
+    if _signed_out(page):
+        raise ValueError("Calibre-Web: the key's login is not an admin")
+    page.raise_for_status()
+    fields = {k: v for k, v in _form(page.text).fields.items() if k != "admin_role"}
+    fields.update({"name": p["email"], "email": p["email"], "password": pw})
+    r = await cwa_call(client, base, key, "post", "/admin/user/new", fields)
+    if r.status_code in (301, 302, 303):
+        return
+    msg = " ".join(_form(getattr(r, "text", "")).alerts) or f"HTTP {r.status_code}"
+    raise ValueError(f"Calibre-Web did not make the account: {msg}")
+
+
 def _one(label: str, needs: str, login: str, make: Any, hint: str) -> Mode:
     return Mode("create", label, needs, login, make, hint)
 
@@ -721,6 +933,8 @@ creator("immich", _one("Create", "password", "email", _make_immich,
 creator("pingvin", _one("Create", "password", "username", _make_pingvin,
                         "username letters, digits, _ and . only (others become _)"))
 creator("music-assistant", _one("Create", "password", "username", _make_music_assistant, "an ordinary user"))
+creator("calibre-web", _one("Create", "password", "email", _make_calibre_web,
+                             "named by their email, as its header sign-in expects; roles: Calibre-Web's defaults"))
 creator("seerr",
         Mode("local", "Local account", "password", "email", _make_seerr,
              "a Seerr account with its own password; needs Seerr's local sign-in on"),
