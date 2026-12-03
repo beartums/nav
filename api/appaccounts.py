@@ -641,11 +641,28 @@ async def _vaultwarden(client: Any, base: str, key: str) -> list[dict[str, Any]]
     out = []
     for u in r.json():
         status = int(u.get("_status") or 0)
-        out.append(account(login=u.get("email"), email=u.get("email"), name=u.get("name"),
+        # Roles live in organizations, not on the user: each confirmed membership has a
+        # type (db/models/organization.rs: 0 Owner, 1 Admin, 2 User, 3 Manager, shown as
+        # 4 Custom). An owner or admin of any organization counts as an admin here.
+        roles = [(VW_ROLE.get(_int(o.get("type"))), o.get("name") or "an organization")
+                 for o in u.get("organizations") or [] if isinstance(o, dict)]
+        top = next((r for r in ("owner", "admin") if any(k == r for k, _ in roles)), None)
+        notes = ["invited, not yet signed up"] if status == 1 else []
+        notes += [f"{k} of {n}" for k, n in roles if k in ("owner", "admin")]
+        out.append(account(login=u.get("email"), email=u.get("email"), name=u.get("name"), admin=top is not None,
                            disabled=status == 2 or u.get("userEnabled") is False,
-                           last_seen=_recent(u.get("lastActive")),
-                           note="invited, not yet signed up" if status == 1 else "", id=u.get("id")))
+                           last_seen=_recent(u.get("lastActive")), note="; ".join(notes), id=u.get("id")))
     return out
+
+
+VW_ROLE = {0: "owner", 1: "admin", 2: "user", 3: "manager", 4: "custom"}
+
+
+def _int(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 adapter(Adapter("mealie", "Mealie", "mealie", ("mealie",), "first", _mealie,

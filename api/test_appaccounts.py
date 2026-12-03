@@ -353,7 +353,8 @@ class BooksAndPasswords(unittest.TestCase):
 
     def test_vaultwarden_reads_who_not_what(self):
         users = [{"id": "u1", "email": "e@x", "name": "Eric", "_status": 0, "userEnabled": True,
-                  "lastActive": NOW.isoformat(), "key": "SECRET", "privateKey": "SECRET"},
+                  "lastActive": NOW.isoformat(), "key": "SECRET", "privateKey": "SECRET",
+                  "organizations": [{"name": "Home", "type": 0, "status": 2}, {"name": "Club", "type": 2}]},
                  {"id": "u2", "email": "k@x", "_status": 1},
                  {"id": "u3", "email": "d@x", "_status": 0, "userEnabled": False}]
         got, c = run(aa._vaultwarden, {"/admin": _Resp(None, status=303, cookies={"VW_ADMIN": "J"}),
@@ -361,8 +362,9 @@ class BooksAndPasswords(unittest.TestCase):
         self.assertEqual(c.seen[0][1], {"token": "TOKEN"})
         self.assertEqual(c.seen[1][2], {"Cookie": "VW_ADMIN=J"})
         self.assertNotIn("SECRET", _json.dumps(got))
-        self.assertEqual([(a["login"], a["disabled"], a.get("note", "")) for a in got],
-                         [("e@x", False, ""), ("k@x", False, "invited, not yet signed up"), ("d@x", True, "")])
+        self.assertEqual([(a["login"], a["role"], a["disabled"], a.get("note", "")) for a in got],
+                         [("e@x", "admin", False, "owner of Home"), ("k@x", "user", False, "invited, not yet signed up"),
+                          ("d@x", "user", True, "")])
         with self.assertRaises(ValueError):
             aa.SESSIONS.clear()
             run(aa._vaultwarden, {"/admin": _Resp(None, text="login page")}, key="wrong")
