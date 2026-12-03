@@ -97,8 +97,9 @@ import json as _json  # noqa: E402
 
 
 class _Resp:
-    def __init__(self, body, status=200, text=None, cookies=None):
+    def __init__(self, body, status=200, text=None, cookies=None, headers=None):
         self.status_code, self._body, self.cookies = status, body, cookies or {}
+        self.headers = headers or {}
         self.text = text if text is not None else _json.dumps(body)
 
     def json(self):
@@ -116,11 +117,13 @@ class _Client:
 
     async def get(self, url, params=None, headers=None):
         self.seen.append((url, params, headers))
-        return self.routes["/" + url.split("/", 3)[-1]]
+        r = self.routes["/" + url.split("/", 3)[-1]]
+        return r.pop(0) if isinstance(r, list) else r
 
-    async def post(self, url, json=None, headers=None, params=None):
-        self.seen.append((url, json, headers))
-        return self.routes["/" + url.split("/", 3)[-1]]
+    async def post(self, url, json=None, headers=None, params=None, data=None):
+        self.seen.append((url, json if data is None else data, headers))
+        r = self.routes["/" + url.split("/", 3)[-1]]
+        return r.pop(0) if isinstance(r, list) else r
 
     async def patch(self, url, json=None, headers=None, params=None):
         self.seen.append(("PATCH " + url, json, params))
@@ -273,6 +276,104 @@ class Adapters(unittest.TestCase):
         self.assertEqual(c.seen[0][1], {"email": "b@x", "password": "pw"})
 
 
+CWA_LOGIN = '<form><input type="hidden" name="csrf_token" value="CSRF1"><input name="username"></form>'
+CWA_NEW = ('<form><input type="hidden" name="csrf_token" value="CSRF2">'
+           '<input type="text" name="name" value=""><input type="email" name="email" value="">'
+           '<input type="password" name="password" value="">'
+           '<select name="default_language"><option value="all" selected>All</option><option value="eng">English</option></select>'
+           '<select name="locale"><option value="en">English</option></select>'
+           '<input type="checkbox" name="show_2" checked><input type="checkbox" name="show_4">'
+           '<input type="checkbox" name="download_role" checked><input type="checkbox" name="admin_role" checked>'
+           '<input type="submit" name="submit" value="Save"></form>')
+
+
+def _cwa_routes(users=None, after_new=None):
+    return {"/login": [_Resp(None, text=CWA_LOGIN, cookies={"session": "S0"}),
+                       _Resp(None, status=302, headers={"location": "/"}, cookies={"session": "S1", "remember_token": "R"})],
+            "/ajax/listusers?offset=0&limit=100000&sort=id&order=asc": _Resp({"rows": users or []}),
+            "/admin/user/new": [_Resp(None, text=CWA_NEW), after_new or _Resp(None, status=302, headers={"location": "/admin"})]}
+
+
+class BooksAndPasswords(unittest.TestCase):
+    def setUp(self):
+        aa.SESSIONS.clear()
+
+    def test_calibre_web_signs_in_with_csrf_and_skips_the_guest(self):
+        users = [{"id": 1, "name": "admin", "email": "a@x", "role": 1 | 2},
+                 {"id": 2, "name": "Guest", "email": "", "role": 32},
+                 {"id": 3, "name": "mum@x", "email": "mum@x", "role": 2}]
+        routes = _cwa_routes(users)
+        c = _Client(routes)
+        got = asyncio.run(aa._calibre_web(c, "http://app", "admin:pw"))
+        self.assertEqual(c.seen[1][1], {"username": "admin", "password": "pw", "csrf_token": "CSRF1", "remember_me": "on"})
+        self.assertEqual(c.seen[1][2], {"Cookie": "session=S0"})
+        self.assertEqual(c.seen[2][2], {"Cookie": "session=S1; remember_token=R"})
+        self.assertEqual([(a["login"], a["role"]) for a in got], [("admin", "admin"), ("mum@x", "user")])
+        # The cookies are kept: a second read signs in no more.
+        c.routes["/ajax/listusers?offset=0&limit=100000&sort=id&order=asc"] = _Resp({"rows": []})
+        asyncio.run(aa._calibre_web(c, "http://app", "admin:pw"))
+        self.assertEqual([u for u, *_ in c.seen].count("http://app/login"), 2)
+
+    def test_calibre_web_refused_sign_in_says_so(self):
+        c = _Client({"/login": [_Resp(None, text=CWA_LOGIN), _Resp(None, text="bad", status=200)]})
+        with self.assertRaises(ValueError):
+            asyncio.run(aa._calibre_web(c, "http://app", "admin:wrong"))
+
+    def test_calibre_web_create_names_the_account_by_email_without_admin(self):
+        c = make(aa._make_calibre_web, _cwa_routes(), key="admin:pw")
+        posted = [s for s in c.seen if s[0] == "http://app/admin/user/new" and isinstance(s[1], dict)][0][1]
+        self.assertEqual(posted["name"], "liz@x.test")
+        self.assertEqual(posted["email"], "liz@x.test")
+        self.assertEqual(posted["password"], "pw-12345678")
+        self.assertEqual(posted["csrf_token"], "CSRF2")
+        self.assertEqual(posted["default_language"], "all")
+        self.assertEqual(posted["locale"], "en", "an unselected select sends its first option")
+        self.assertIn("show_2", posted)
+        self.assertNotIn("show_4", posted)
+        self.assertIn("download_role", posted)
+        self.assertNotIn("admin_role", posted, "never an admin")
+        self.assertNotIn("submit", posted)
+
+    def test_calibre_web_create_reports_the_page_s_error(self):
+        err = _Resp(None, text='<div class="alert alert-danger">Oops! An account already exists</div>')
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            make(aa._make_calibre_web, _cwa_routes(after_new=err), key="admin:pw")
+
+    def test_shelfmark_with_a_login_or_a_key(self):
+        users = [{"id": 1, "username": "admin", "role": "admin", "auth_source": "builtin", "is_active": True},
+                 {"id": 2, "username": "eric", "email": "e@x", "role": "user", "auth_source": "oidc", "is_active": True}]
+        got, c = run(aa._shelfmark, {"/api/auth/login": _Resp({}, cookies={"session": "SM"}),
+                                     "/api/admin/users": _Resp(users)}, key="admin:pw")
+        self.assertEqual(c.seen[0][1], {"username": "admin", "password": "pw"})
+        self.assertEqual(c.seen[1][2], {"Cookie": "session=SM"})
+        self.assertEqual([(a["login"], a["role"], a.get("note", "")) for a in got],
+                         [("admin", "admin", "local password account"), ("eric", "user", "")])
+        _, c = run(aa._shelfmark, {"/api/admin/users": _Resp([])}, key="KEY")
+        self.assertEqual(c.seen[0][2], {"Authorization": "Bearer KEY"})
+
+    def test_vaultwarden_reads_who_not_what(self):
+        users = [{"id": "u1", "email": "e@x", "name": "Eric", "_status": 0, "userEnabled": True,
+                  "lastActive": NOW.isoformat(), "key": "SECRET", "privateKey": "SECRET"},
+                 {"id": "u2", "email": "k@x", "_status": 1},
+                 {"id": "u3", "email": "d@x", "_status": 0, "userEnabled": False}]
+        got, c = run(aa._vaultwarden, {"/admin": _Resp(None, status=303, cookies={"VW_ADMIN": "J"}),
+                                       "/admin/users": _Resp(users)}, key="TOKEN")
+        self.assertEqual(c.seen[0][1], {"token": "TOKEN"})
+        self.assertEqual(c.seen[1][2], {"Cookie": "VW_ADMIN=J"})
+        self.assertNotIn("SECRET", _json.dumps(got))
+        self.assertEqual([(a["login"], a["disabled"], a.get("note", "")) for a in got],
+                         [("e@x", False, ""), ("k@x", False, "invited, not yet signed up"), ("d@x", True, "")])
+        with self.assertRaises(ValueError):
+            aa.SESSIONS.clear()
+            run(aa._vaultwarden, {"/admin": _Resp(None, text="login page")}, key="wrong")
+
+    def test_none_of_the_three_offers_a_role_setter(self):
+        for k in ("calibre-web", "shelfmark", "vaultwarden"):
+            self.assertNotIn(k, aa.ROLES)
+        self.assertIsNone(aa.creatable("shelfmark"), "accounts come from the first OIDC sign-in")
+        self.assertIsNone(aa.creatable("vaultwarden"), "read only")
+
+
 class SigninTest(unittest.TestCase):
     def test_every_adapter_has_a_known_signin(self):
         for a in aa.ADAPTERS.values():
@@ -295,7 +396,7 @@ def make(fn, routes, key="k"):
 
 class Creators(unittest.TestCase):
     def test_registry_covers_the_manual_apps_not_jellyseerr(self):
-        self.assertEqual(sorted(aa.CREATORS), ["audiobookshelf", "immich", "jellyfin", "music-assistant",
+        self.assertEqual(sorted(aa.CREATORS), ["audiobookshelf", "calibre-web", "immich", "jellyfin", "music-assistant",
                                                "navidrome", "pingvin", "plex", "seerr"])
         self.assertIsNone(aa.creatable("jellyseerr"))
         self.assertEqual([m["id"] for m in aa.creatable("plex")], ["invite", "managed"])
