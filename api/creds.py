@@ -101,6 +101,11 @@ APPS: dict[str, dict[str, Any]] = {
     # DRF token auth: sent as "Token <key>" (the adapter adds "Token ").
     "paperless": {"label": "Paperless", "auth": "header:Authorization", "test": "/api/users/",
                   "url": "http://paperless.tools.svc.cluster.local:8000"},
+    # ARM (Automatic Ripping Machine): ARM's own /json needs a logged-in admin,
+    # so the widget reads a small read-only status service beside it that
+    # answers GET /status for a bearer token (docs/widgets.md, arm.status).
+    # No default address: set it here or with NAV_ARM_URL.
+    "arm": {"label": "ARM (CD ripper)", "auth": "bearer", "test": "/status", "url": ""},
     # A Discovery API consumer key (developer.ticketmaster.com -> My Apps),
     # sent as ?apikey=. Public event listings: the venue-events widget.
     "ticketmaster": {"label": "Ticketmaster", "auth": "query:apikey",

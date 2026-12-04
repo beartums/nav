@@ -36,18 +36,25 @@ import re
 import time
 from typing import Any, Awaitable, Callable
 
-SHAPES = ("stat", "timeseries", "list", "status", "clock", "weather", "calendar", "week", "text")
+SHAPES = ("stat", "timeseries", "list", "status", "activity", "clock", "weather", "calendar", "week", "text")
 
 # The sizes a placed widget may take, per shape, smallest first. The page owns
 # what each means in grid cells (static/group-grid.js); the server only refuses
 # a size the page could not draw. Default when NULL: the page's per-shape pick.
 # W is a wide strip: the full row, half L's height (weather only, for now).
 SIZES = {"stat": ("XS", "S", "M", "L"), "timeseries": ("XS", "S", "M", "L", "XL"),
-         "list": ("S", "M", "L"), "status": ("XS", "S"),
+         "list": ("S", "M", "L"), "status": ("XS", "S"), "activity": ("XS", "S", "M"),
          "clock": ("XS", "S", "M", "L"), "weather": ("XS", "S", "M", "L", "XL", "W"),
          "calendar": ("M", "L", "XL", "W"), "week": ("M", "L", "XL", "W"),
          "text": ("XS", "S", "M", "L", "XL", "W")}
 TILE_SIZES = ("XS", "S", "M", "L")
+
+# The `activity` shape: something that works now and then (a CD ripper, a
+# backup). XS is a dot that pulses while it works; the full view says what it
+# is doing, how far along, and what it did lately.
+#   {state, label?, summary?, now?: {title, detail?, done?, total?, started?},
+#    recent?: [{title, ok, when?, note?}], link?}
+ACTIVITY_STATES = ("busy", "idle", "stalled", "unknown")
 
 # Past the largest named size a widget may take any span, "COLSxROWS" (the
 # page caps the width at the row). The renderer draws the largest named size
@@ -296,6 +303,10 @@ def check_shape(shape: str, data: Any) -> str | None:
         return "list needs `items`: a list"
     if shape == "status" and data.get("state") not in ("up", "down", "degraded", "unknown"):
         return "status needs `state`: up | down | degraded | unknown"
+    if shape == "activity" and data.get("state") not in ACTIVITY_STATES:
+        return "activity needs `state`: " + " | ".join(ACTIVITY_STATES)
+    if shape == "activity" and not isinstance(data.get("recent", []), list):
+        return "activity's `recent` must be a list"
     if shape == "clock" and not isinstance(data.get("zones"), list):
         return "clock needs `zones`: a list"
     if shape == "weather" and not isinstance(data.get("current"), dict):

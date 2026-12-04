@@ -25,7 +25,7 @@ are the same thing with the fetch written in Python inside nav-api
 | Field | Meaning |
 |---|---|
 | URL | What nav-api GETs. Must be http(s). Credentials don't go in the URL; put them in a Connection. |
-| Drawn as | The shape: `stat`, `timeseries`, `list`, `status`, `clock`, `weather` or `calendar`. |
+| Drawn as | The shape: `stat`, `timeseries`, `list`, `status`, `activity`, `clock`, `weather` or `calendar`. |
 | App | Who sees it: people who can open this Authentik application (its slug), or `*` for everyone signed in. |
 | Connection | Optional. Its key is sent **only if the URL is under that connection's base URL**. |
 | Refresh every | Seconds between fetches, 15–3600 (default 300). |
@@ -165,6 +165,35 @@ Sizes: S 4×2 (hover shows all), M 4×4, L 4×6. Overflow scrolls.
 ```
 
 Sizes: XS 2×2 (dot; the word is its tooltip), S 4×2.
+
+### `activity`: something that works now and then
+
+A CD ripper, a backup, a render queue: whether it is working, on what, how far
+along, and what it did lately.
+
+| Field | Type | |
+|---|---|---|
+| `state` | `"busy"` \| `"idle"` \| `"stalled"` \| `"unknown"` | **Required.** Busy pulses the dot; stalled is amber. |
+| `label` | string | |
+| `summary` | string | The word beside the dot ("Ripping 5/14"); default from `state`. |
+| `now` | object \| null | `{title, detail?, done?, total?, started?}`: what it is on. `done`/`total` draw a bar; `started` is epoch seconds. |
+| `note` | string | A warning line under it. |
+| `recent` | list | `{title, ok, when?, note?}`, newest first: ✓ or ✗, "2 h ago", the note. |
+| `link` | string | http(s): an "Open" link under the full view. |
+
+```json
+{"state": "busy", "label": "CD ripper", "summary": "Ripping 5/14",
+ "now": {"title": "Some Album (2008)", "detail": "Reading track 7 of 14", "done": 5, "total": 14, "started": 1764870000},
+ "recent": [{"title": "Another Album", "ok": true, "when": 1764860000, "note": "11 min · 17 tracks"}]}
+```
+
+Sizes: XS 1×1 (the dot alone; its words are the tooltip), S 4×2 (dot, summary,
+title, bar), M 4×4 (everything). XS and S open the full view on hover.
+
+The built-in **CD ripper** widget (`arm.status`, app `arm`) draws ARM's state
+from a read-only status service beside it: ARM's own JSON API needs an admin
+login. The service answers `GET /status` for the Connections → ARM bearer key
+with `{state, now, recent}` (see `api/ripper.py`).
 
 ### `calendar`: things on days
 

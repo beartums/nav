@@ -1597,3 +1597,28 @@ ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .cal-day-pop.cal-sub-pop { z-index:62; }
 .cal-day-pop .wk-pop-h img.wk-mimg { margin-right:2px; }
 .wk-pop-h:has(> img.wk-mimg), .wk-pop-h:has(> .wk-mark) { justify-content:flex-start; gap:4px; }
+
+/* activity widgets (renderActivity): a dot that pulses while busy */
+.widget .w-act-dot { width:10px; height:10px; border-radius:50%; display:inline-block; flex:none;
+  background:var(--viz-muted); }
+.widget .w-act-dot.act-busy { background:var(--status-good); animation:w-act-pulse 1.6s ease-in-out infinite; }
+.widget .w-act-dot.act-stalled { background:var(--status-warn); }
+@keyframes w-act-pulse { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb, var(--status-good) 55%, transparent); }
+  50% { box-shadow:0 0 0 5px transparent; } }
+@media (prefers-reduced-motion: reduce) { .widget .w-act-dot.act-busy { animation:none; } }
+.widget.w-act-xs { display:flex; align-items:center; justify-content:center; height:100%; }
+.widget .w-act-row { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:600; }
+.widget .w-act-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.widget .w-act-now { margin-top:8px; display:grid; gap:3px; }
+.widget .w-act-bar { height:5px; border-radius:3px; background:var(--viz-grid, rgba(127,127,127,.2)); overflow:hidden; margin-top:4px; }
+.widget .w-act-bar > span { display:block; height:100%; background:var(--status-good); }
+.widget .w-act-note { margin-top:6px; font-size:12px; color:var(--status-warn); }
+.widget .w-act-h { margin-top:10px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; opacity:.7; }
+.widget .w-act-recent { list-style:none; margin:4px 0 0; padding:0; display:grid; gap:5px; }
+.widget .w-act-recent li { display:flex; gap:7px; align-items:flex-start; }
+.widget .w-act-mark { width:1em; flex:none; font-weight:700; }
+.widget .w-act-mark.ok { color:var(--status-good); }
+.widget .w-act-mark.bad { color:var(--status-crit); }
+.widget .w-act-item { min-width:0; }
+.widget .w-act-link { display:inline-block; margin-top:8px; font-size:12px; }
+.widget .w-act-now .w-act-title { white-space:normal; }

@@ -39,6 +39,8 @@ var SIZE_SPANS = {
   timeseries: { XS: [4, 2], S: [4, 4], M: [8, 6], L: [12, 6], XL: [12, 8] },
   list:       { S: [4, 2], M: [4, 4], L: [4, 6] },
   status:     { XS: [2, 2], S: [4, 2] },
+  // A dot in one small cell, the dot + summary, or the full view.
+  activity:   { XS: [1, 1], S: [4, 2], M: [4, 4] },
   clock:      { XS: [2, 2], S: [4, 2], M: [4, 4], L: [8, 4] },
   weather:    { XS: [2, 2], S: [4, 2], M: [4, 4], L: [8, 6], XL: [12, 6], W: [WIDE, 2] },
   // Week, month or agenda at any size; narrow ones draw dots.
@@ -51,7 +53,7 @@ var SIZE_SPANS = {
 // A resize drag in progress, and a re-layout deferred until it ends.
 var RESIZING = false, RELAYOUT_PENDING = false;
 
-var SIZE_DEFAULT = { tile: 'M', stat: 'M', timeseries: 'M', list: 'M', status: 'S', clock: 'S', weather: 'M',
+var SIZE_DEFAULT = { tile: 'M', stat: 'M', timeseries: 'M', list: 'M', status: 'S', activity: 'XS', clock: 'S', weather: 'M',
                      calendar: 'L', week: 'L', text: 'M', unknown: 'M' };
 
 function useGroupGrid() { return opts.collapse !== 'on'; }

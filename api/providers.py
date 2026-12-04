@@ -26,6 +26,7 @@ import media
 import openchore
 import promql
 import remote
+import ripper
 import ticketmaster
 import week
 import widgets
@@ -475,6 +476,33 @@ async def keyed_get(client: httpx.AsyncClient, slug: str, path: str,
         raise ValueError(f"HTTP {r.status_code} from {path}")
     creds.note(slug, True)
     return r.json()
+
+
+@register
+class ArmStatus(Provider):
+    """Whether the CD ripper is ripping: a dot at XS that pulses while it
+    works; on hover the disc, the track it is on, how far along, and the last
+    few rips. Reads an ARM status service (ripper.py), not ARM itself."""
+    type = "arm.status"
+    title = "CD ripper"
+    description = "Whether ARM is ripping a disc: which, how far along, and recent rips."
+    app = "arm"
+    shape = "activity"
+    ttl = 15
+    config_schema = {
+        "label": {"type": "string", "label": "Headline", "default": "CD ripper"},
+    }
+
+    async def fetch(self, config: dict[str, Any], who: str) -> dict[str, Any]:
+        url, _, public = creds.resolve("arm")
+        if not url:
+            raise ValueError("no address for ARM's status service -- set it in Connections (or NAV_ARM_URL)")
+        async with httpx.AsyncClient(timeout=8) as client:
+            got = await keyed_get(client, "arm", "/status")
+        out = ripper.activity(got, config["label"])
+        # ARM's own page (https://arm.<NAV_APP_DOMAIN>), not the status service.
+        out["link"] = public if public != url else None
+        return out
 
 
 @register

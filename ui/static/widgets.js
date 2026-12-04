@@ -536,5 +536,93 @@ function renderStatus(el, d, opts) {
   if (d.sub) { el.appendChild(div('w-sub', d.sub)); }
 }
 
+// "3 min ago", "2 h ago", "Tue 14:05": recent enough to read as a duration.
+function agoText(t) {
+  if (!t) { return ''; }
+  var s = Date.now() / 1000 - t;
+  if (s < 90) { return 'just now'; }
+  if (s < 3600) { return Math.round(s / 60) + ' min ago'; }
+  if (s < 86400) { return Math.round(s / 3600) + ' h ago'; }
+  return new Date(t * 1000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+/** Something that works now and then (widgets.py ACTIVITY_STATES). XS: a dot,
+ *  pulsing while busy, its words in the label. S: the dot and the summary
+ *  ("Ripping 5/14") over a thin bar. Full (the hover view): what it is on,
+ *  how far, since when, and what it did lately. */
+function renderActivity(el, d, opts) {
+  var size = opts && opts.size;
+  var word = d.summary || { busy: 'Working', idle: 'Idle', stalled: 'Stalled', unknown: 'Unknown' }[d.state];
+  var now = d.now || null;
+  var pct = now && now.total ? Math.max(0, Math.min(100, 100 * (now.done || 0) / now.total)) : null;
+  var dot = document.createElement('i');
+  dot.className = 'w-act-dot act-' + d.state;
+  if (size === 'XS') {
+    el.classList.add('w-act-xs');
+    var tip = (d.label ? d.label + ': ' : '') + word + (now ? ' — ' + now.title : '');
+    dot.title = tip; dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', tip);
+    el.appendChild(dot);
+    return;
+  }
+  if (d.label) { el.appendChild(div('w-label', d.label)); }
+  var row = div('w-act-row');
+  row.appendChild(dot);
+  row.appendChild(div('w-act-word', word));
+  el.appendChild(row);
+  function bar() {
+    var b = div('w-act-bar');
+    var fill = document.createElement('span');
+    fill.style.width = pct + '%';
+    b.appendChild(fill);
+    b.setAttribute('role', 'progressbar');
+    b.setAttribute('aria-valuenow', String(Math.round(pct)));
+    b.setAttribute('aria-valuemin', '0'); b.setAttribute('aria-valuemax', '100');
+    return b;
+  }
+  if (size === 'S') {
+    if (now) { el.appendChild(div('w-sub w-act-title', now.title)); }
+    if (pct !== null) { el.appendChild(bar()); }
+    return;
+  }
+  if (now) {
+    var box = div('w-act-now');
+    box.appendChild(div('w-act-title', now.title));
+    if (now.detail) { box.appendChild(div('w-sub', now.detail)); }
+    if (pct !== null) {
+      box.appendChild(bar());
+      box.appendChild(div('w-sub', (now.done || 0) + ' of ' + now.total + ' done' +
+                          (now.started ? ' · started ' + agoText(now.started) : '')));
+    } else if (now.started) { box.appendChild(div('w-sub', 'Started ' + agoText(now.started))); }
+    el.appendChild(box);
+  }
+  if (d.note) { el.appendChild(div('w-act-note', d.note)); }
+  if (d.recent && d.recent.length) {
+    el.appendChild(div('w-act-h', 'Recent'));
+    var ul = document.createElement('ul');
+    ul.className = 'w-act-recent';
+    d.recent.forEach(function (r) {
+      var li = document.createElement('li');
+      var mark = document.createElement('span');
+      mark.className = 'w-act-mark ' + (r.ok ? 'ok' : 'bad');
+      mark.textContent = r.ok ? '✓' : '✗';
+      mark.title = r.ok ? 'Finished' : 'Failed';
+      li.appendChild(mark);
+      var main = div('w-act-item');
+      main.appendChild(div('w-item-label', r.title));
+      var sub = [agoText(r.when), r.note].filter(Boolean).join(' · ');
+      if (sub) { main.appendChild(div('w-item-sub', sub)); }
+      li.appendChild(main);
+      ul.appendChild(li);
+    });
+    el.appendChild(ul);
+  } else if (!now) { el.appendChild(div('w-sub', 'Nothing yet.')); }
+  if (/^https?:\/\//i.test(d.link || '')) {
+    var a = listLink(d.link);
+    a.className = 'w-act-link';
+    a.textContent = 'Open ' + (d.label || 'it') + ' ↗';
+    el.appendChild(a);
+  }
+}
+
 var WIDGET_RENDERERS = { stat: renderStat, timeseries: renderTimeseries,
-                         list: renderList, status: renderStatus };
+                         list: renderList, status: renderStatus, activity: renderActivity };

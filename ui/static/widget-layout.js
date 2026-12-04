@@ -392,7 +392,7 @@ function showPeek(cell, defId, payload) {
   // The full widget's natural width: charts and the week's forecast want
   // room; several clocks side by side want some.
   var multi = shape === 'clock' && ((got.payload.data || {}).zones || []).length > 1;
-  pop.style.width = ({ timeseries: 520, weather: 520, list: 340, calendar: 680 }[shape] || (multi ? 420 : 260)) + 'px';
+  pop.style.width = ({ timeseries: 520, weather: 520, list: 340, calendar: 680, activity: 320 }[shape] || (multi ? 420 : 260)) + 'px';
   var body = document.createElement('div');
   pop.appendChild(body);
   document.body.appendChild(pop);
