@@ -1622,3 +1622,4 @@ ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .widget .w-act-item { min-width:0; }
 .widget .w-act-link { display:inline-block; margin-top:8px; font-size:12px; }
 .widget .w-act-now .w-act-title { white-space:normal; }
+.w-peek.w-peek-activity { max-height:calc(100vh - 16px); overflow:auto; }

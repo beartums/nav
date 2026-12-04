@@ -38,6 +38,11 @@ class Activity(unittest.TestCase):
         self.assertEqual(d["summary"], "Ripping")
         self.assertEqual(d["now"]["detail"], "Starting")
 
+    def test_recent_is_capped(self):
+        many = {"state": "idle", "recent": [{"title": f"A{n}", "status": "success"} for n in range(8)]}
+        self.assertEqual(len(ripper.activity(many)["recent"]), 5)
+        self.assertEqual(len(ripper.activity(many, recent=8)["recent"]), 8)
+
     def test_contract(self):
         self.assertIsNotNone(check_shape("activity", {"state": "spinning"}))
         self.assertIsNotNone(check_shape("activity", {"state": "idle", "recent": "no"}))
