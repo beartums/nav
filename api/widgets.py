@@ -367,6 +367,14 @@ class Cache:
             del self.entries[k]
         return len(gone)
 
+    def forget_type(self, type_: str) -> int:
+        """Drop every cached answer of one provider type: the combined week
+        after an action through one of its sources."""
+        gone = [k for k in self.entries if k.startswith(type_ + "\x00")]
+        for k in gone:
+            del self.entries[k]
+        return len(gone)
+
 
 CACHE = Cache()
 

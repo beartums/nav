@@ -33,6 +33,26 @@ class Week(unittest.TestCase):
         self.assertIsNone(week.problem("X", {"data": {}}))
 
 
+class Actions(unittest.TestCase):
+    def test_a_source_with_actions_passes_them_and_its_people(self):
+        p = {"data": {"actions": True, "people": [{"id": 1, "name": "Ann"}]}}
+        self.assertEqual(week.actions_of(p), {"actions": True, "people": [{"id": 1, "name": "Ann"}]})
+
+    def test_without_actions_nothing(self):
+        self.assertEqual(week.actions_of({"data": {"actions": False, "people": [{"id": 1}]}}), {})
+        self.assertEqual(week.actions_of(None), {})
+
+
+class ForgetType(unittest.TestCase):
+    def test_drops_only_that_type(self):
+        import widgets
+        c = widgets.Cache()
+        c.entries = {"combined.week\x00{}\x00a": (0, {}), "combined.week\x00{}": (0, {}),
+                     "choreboard.calendar\x00{}": (0, {})}
+        self.assertEqual(c.forget_type("combined.week"), 2)
+        self.assertEqual(list(c.entries), ["choreboard.calendar\x00{}"])
+
+
 class DayUrl(unittest.TestCase):
     def test_from_the_inbox_link(self):
         self.assertEqual(week.day_url("https://cb.example/inbox?act_as=2"), "https://cb.example/calendar?date=")

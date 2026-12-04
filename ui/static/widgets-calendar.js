@@ -184,23 +184,40 @@ function calLevel(width) {
  *  they belong to, and its payload (people, whether actions are on). */
 var CAL_RENDER = null;
 
+/** Where an event's actions go: its own widget's, or -- in the combined week,
+ *  which shows other widgets' events -- the source widget's (`e.def`), with
+ *  the week redrawn too. Null when the viewer can't act on it. */
+function calSource(e, ctx) {
+  if (!ctx || !e.key) { return null; }
+  if (ctx.rows && e.def != null) {
+    var row = ctx.rows[e.def];
+    return row && row.actions ? { defId: String(e.def), d: row, also: ctx.defId } : null;
+  }
+  return ctx.d.actions && ctx.defId ? { defId: ctx.defId, d: ctx.d } : null;
+}
+
+/** Interactive: a click (or Enter) opens what this viewer may do with it. */
+function calActive(c, e, ctx) {
+  var src = calSource(e, ctx);
+  if (!src) { return; }
+  c.classList.add('cal-act');
+  c.tabIndex = 0;
+  c.setAttribute('role', 'button');
+  c.title += ' (click for actions)';
+  var open = function (ev) { ev.stopPropagation(); ev.preventDefault(); calSheet(c, e, src.defId, src.d, src.also); };
+  c.addEventListener('click', open);
+  c.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { open(ev); } });
+}
+
 function calPersonChip(e, level, withDetail) {
   var c = div('cal-chip cal-pchip' + (e.done ? ' cal-done' : '') + (e.struck ? ' cal-struck' : '') +
               (e.pending ? ' cal-tentative' : ''));
   var ctx = CAL_RENDER;
-  if (ctx && ctx.d.actions && e.key && ctx.defId) {
-    // Interactive: a click (or Enter) opens what this viewer may do with it.
-    c.classList.add('cal-act');
-    c.tabIndex = 0;
-    c.setAttribute('role', 'button');
-    var open = function (ev) { ev.stopPropagation(); ev.preventDefault(); calSheet(c, e, ctx.defId, ctx.d); };
-    c.addEventListener('click', open);
-    c.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { open(ev); } });
-  }
   c.style.setProperty('--cal-c', calColor(e));
   var full = (e.who || e.initial || '') + ' — ' + (e.name || e.title || '') + (e.detail ? ' · ' + e.detail : '');
   c.title = full;
   c.setAttribute('aria-label', full);
+  calActive(c, e, ctx);
   var line = div('cal-pline');
   var init = document.createElement('i');
   init.className = 'cal-init';
@@ -1201,7 +1218,7 @@ var CAL_MORE = [
   ['skipped', '∅', 'Not needed', '']
 ];
 
-function calSheet(anchor, e, defId, d) {
+function calSheet(anchor, e, defId, d, also) {
   // Measure BEFORE closing anything: the chip may be inside the day popover,
   // and a removed element measures as 0,0 -- the sheet flew to the corner.
   var r = anchor.getBoundingClientRect();
@@ -1238,7 +1255,7 @@ function calSheet(anchor, e, defId, d) {
     pop.classList.add('busy');
     return calAct(defId, action, params).then(function (res) {
       pop.classList.remove('busy');
-      if (action !== 'candidates') { calSheetClose(); calRefresh(defId); }
+      if (action !== 'candidates') { calSheetClose(); calRefresh(defId); if (also) { calRefresh(also); } }
       return res;
     }, function (x) {
       pop.classList.remove('busy');
@@ -1628,7 +1645,10 @@ document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && 
 function renderWeek(el, d, o) {
   o = o || {};
   CAL_WEEK_START = calWeekStart(d);
-  CAL_RENDER = { defId: String(o.key || '').replace(/^def/, ''), d: d };
+  // A chore acts through the widget it came from (its row: actions, people).
+  var srcRows = {};
+  (d.rows || []).forEach(function (r) { if (r.def != null) { srcRows[r.def] = r; } });
+  CAL_RENDER = { defId: String(o.key || '').replace(/^def/, ''), d: d, rows: srcRows };
   var key = o.key || 'preview';
   var today = calDay(new Date());
   var step = CAL_STEP[key] || 0;
@@ -1940,6 +1960,7 @@ function weekChoreLine(e) {
   var full = (e.who || e.initial || '') + ' — ' + (e.name || e.title || '') + (e.detail ? ' · ' + e.detail : '');
   c.title = full;
   c.setAttribute('aria-label', full);
+  calActive(c, e, CAL_RENDER);
   var line = div('cal-pline');
   var init = document.createElement('i');
   init.className = 'cal-init';

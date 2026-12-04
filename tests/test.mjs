@@ -2555,6 +2555,46 @@ test('combined week: weather, a mark, rows of dots and initials; the day popover
   assert.equal(el.querySelector('.wk-card .wk-n').textContent, String(window.calParse(window.calAdd(sunday, 7)).getDate()));
 });
 
+test('combined week: a chore acts through the widget it came from, from the card or the pop-up', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const calls = [];
+  window.fetch = async (url, opts) => {
+    calls.push([String(url), opts && opts.body ? JSON.parse(opts.body) : null]);
+    return new Response('{"ok":true,"result":{}}', { status: 200 });
+  };
+  const chore = { date: today, title: 'Dog', initial: 'T', series: 2, who: 'Toby', name: 'Walk the dog', key: 'k1',
+                  person_id: 2, can: ['done', 'give'], cannot: {}, def: 9 };
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0,
+    rows: [{ label: 'Chores', def: 9, actions: true, people: [{ id: 1, name: 'Evan' }, { id: 2, name: 'Toby' }], events: [chore] },
+           { label: 'Theirs', def: 10, events: [{ ...chore, key: 'k2', def: 10, initial: 'E' }] }] } },
+    { key: 'def12', size: 'L', span: [8, 4] });
+  const lines = [...el.querySelectorAll('.wk-cline')];
+  assert.ok(lines[0].classList.contains('cal-act'), 'a chore line in the card is a button');
+  assert.match(lines[0].title, /click for actions/);
+  assert.ok(!lines[1].classList.contains('cal-act'), 'a source without actions: not a button');
+  lines[0].click();
+  doc.querySelector('.cal-sheet [aria-label="Mark done"]').click();
+  await new Promise((r) => setTimeout(r, 0));
+  const act = calls.find(([u]) => u.endsWith('/action'));
+  assert.equal(act[0], 'api/widgets/9/action', 'through the source widget, not the week');
+  assert.equal(act[1].params.key, 'k1');
+  assert.ok(calls.some(([u]) => u.includes('widgets/12/data')), 'the week redraws too');
+  // The day pop-up: the same, with a › on the chips you can act on.
+  const card = el.querySelector('.wk-card.cal-today');
+  card.dispatchEvent(new window.Event('focus'));
+  const chip = doc.querySelector('.cal-day-pop .cal-pchip.cal-act');
+  assert.ok(chip);
+  chip.click();
+  doc.querySelector('.cal-sheet [aria-label="Give to someone"]').click();
+  assert.deepEqual([...doc.querySelectorAll('.cal-sheet select option')].map((o) => o.textContent), ['Evan'],
+                   'the people come from the source');
+  window.calSheetClose();
+  window.calDayClose();
+});
+
 test('choreboard widget without actions: chips are not buttons', async () => {
   const { window, doc } = await boot();
   const day = window.calDay(new window.Date());

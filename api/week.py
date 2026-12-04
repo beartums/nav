@@ -58,3 +58,13 @@ def day_url(inbox_url: str | None) -> str | None:
     if not inbox_url or "/inbox" not in inbox_url:
         return None
     return inbox_url.split("/inbox", 1)[0] + "/calendar?date="
+
+
+def actions_of(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """What the page needs to act on a source's events from the week: whether
+    the viewer may (choreboard's `actions`), and the people a give or swap
+    names. Empty for sources without actions."""
+    data = (payload or {}).get("data") or {}
+    if not data.get("actions"):
+        return {}
+    return {"actions": True, "people": data.get("people") or []}

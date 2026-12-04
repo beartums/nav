@@ -963,6 +963,9 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 /* choreboard: interactive chips, the action sheet, the unread bell */
 .cal-pchip.cal-act { cursor:pointer; }
 .cal-pchip.cal-act:hover, .cal-pchip.cal-act:focus-visible { outline:1px solid var(--cal-c); }
+/* In a pop-up there is room to say so: a › at the end of a chip you can act on. */
+.cal-day-pop .cal-act > .cal-pline::after { content:'\203A'; flex:none; margin-left:auto; padding-left:6px; opacity:.55; font-weight:600; }
+.cal-day-pop .cal-act:hover > .cal-pline::after { opacity:1; }
 .cal-tentative { border-left-style:dashed; }
 .cal-bell { font-size:11px; text-decoration:none; color:var(--fg); white-space:nowrap; padding:1px 6px; border-radius:10px; }
 .cal-bell.has-unread { background:color-mix(in srgb, var(--danger, #e34948) 16%, transparent); }
