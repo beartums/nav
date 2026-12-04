@@ -386,6 +386,8 @@ function showPeek(cell, defId, payload) {
   if (PEEK && PEEK.el && PEEK.el.parentNode) { PEEK.el.parentNode.removeChild(PEEK.el); }
   var pop = document.createElement('div');
   pop.className = 'w-peek';
+  // Per shape, for the few rules one needs (an activity's history scrolls in it).
+  pop.classList.add('w-peek-' + ((payload && payload.shape) || 'unknown'));
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', (WIDGETS.defs[defId] || {}).title || 'Widget');
   var shape = got.payload.shape;

@@ -29,7 +29,7 @@ def minutes(secs: Any) -> str:
     return f"{h} h {m} min" if h else f"{m} min"
 
 
-def activity(status: dict[str, Any], label: str = "") -> dict[str, Any]:
+def activity(status: dict[str, Any], label: str = "", recent: int = 5) -> dict[str, Any]:
     state = status.get("state") if status.get("state") in ("busy", "idle", "stalled") else "unknown"
     now = status.get("now") or None
     out: dict[str, Any] = {"label": label, "state": state, "now": None, "recent": []}
@@ -48,7 +48,7 @@ def activity(status: dict[str, Any], label: str = "") -> dict[str, Any]:
                       "unknown": "Unknown"}[state]
     if state == "stalled":
         out["note"] = "A rip stopped moving: it was probably cut off. Check ARM."
-    for r in status.get("recent") or []:
+    for r in (status.get("recent") or [])[:max(0, recent)]:
         ok = r.get("status") == "success"
         bits = [minutes(r.get("took"))] if r.get("took") else []
         if r.get("tracks"):

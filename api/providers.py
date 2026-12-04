@@ -491,6 +491,7 @@ class ArmStatus(Provider):
     ttl = 15
     config_schema = {
         "label": {"type": "string", "label": "Headline", "default": "CD ripper"},
+        "recent": {"type": "integer", "label": "Recent rips shown", "default": 5},
     }
 
     async def fetch(self, config: dict[str, Any], who: str) -> dict[str, Any]:
@@ -499,7 +500,7 @@ class ArmStatus(Provider):
             raise ValueError("no address for ARM's status service -- set it in Connections (or NAV_ARM_URL)")
         async with httpx.AsyncClient(timeout=8) as client:
             got = await keyed_get(client, "arm", "/status")
-        out = ripper.activity(got, config["label"])
+        out = ripper.activity(got, config["label"], max(0, min(int(config.get("recent", 5)), 8)))
         # ARM's own page (https://arm.<NAV_APP_DOMAIN>), not the status service.
         out["link"] = public if public != url else None
         return out

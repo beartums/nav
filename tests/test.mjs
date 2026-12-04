@@ -1932,7 +1932,9 @@ test('an activity widget: a pulsing dot at XS, summary and bar at S, everything 
   const dot = xs.querySelector('i.w-act-dot');
   assert.ok(dot.classList.contains('act-busy'), 'busy dot (pulses in CSS)');
   assert.match(dot.getAttribute('aria-label'), /CD ripper: Ripping 5\/14 — Some Band/);
-  assert.equal(xs.textContent, '', 'XS is the dot alone');
+  // The headline is there for nav.css to show when the cell has room (container query).
+  assert.equal(xs.querySelector('.w-act-xs-label').textContent, 'CD ripper');
+  assert.equal(xs.querySelector('.w-act-xs-label').getAttribute('aria-hidden'), 'true', 'the dot already says it');
 
   const s = doc.createElement('div');
   window.renderWidget(s, ACT, { size: 'S' });
