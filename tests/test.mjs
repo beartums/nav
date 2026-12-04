@@ -1917,6 +1917,42 @@ const SERIES = (n) => ({ type: 'vm.timeseries', shape: 'timeseries', data: {
   series: Array.from({ length: n }, (_, k) => ({ name: `wk${k + 1}`,
     points: [[0, 10 + k], [100, 20 + k], [200, null], [300, 30 + k]] })) } });
 
+const ACT = { type: 'arm.status', shape: 'activity', data: {
+  label: 'CD ripper', state: 'busy', summary: 'Ripping 5/14',
+  now: { title: 'Some Band Some Album (2008)', detail: 'Reading track 7 of 14: Track Seven',
+         done: 5, total: 14, started: Date.now() / 1000 - 600 },
+  recent: [{ title: 'Other Band Another Album (2005)', ok: true, when: Date.now() / 1000 - 7200, note: '11 min · 17 tracks' },
+           { title: 'Unidentified disc', ok: false, when: null, note: 'Received SIGTERM' }],
+  link: 'https://arm.example.com' } };
+
+test('an activity widget: a pulsing dot at XS, summary and bar at S, everything in full', async () => {
+  const { window, doc } = await boot();
+  const xs = doc.createElement('div');
+  window.renderWidget(xs, ACT, { size: 'XS' });
+  const dot = xs.querySelector('i.w-act-dot');
+  assert.ok(dot.classList.contains('act-busy'), 'busy dot (pulses in CSS)');
+  assert.match(dot.getAttribute('aria-label'), /CD ripper: Ripping 5\/14 — Some Band/);
+  assert.equal(xs.textContent, '', 'XS is the dot alone');
+
+  const s = doc.createElement('div');
+  window.renderWidget(s, ACT, { size: 'S' });
+  assert.equal(s.querySelector('.w-act-word').textContent, 'Ripping 5/14');
+  assert.equal(s.querySelector('.w-act-bar span').style.width, `${100 * 5 / 14}%`);
+  assert.equal(s.querySelector('.w-act-recent'), null, 'history only in the full view');
+
+  const full = doc.createElement('div');
+  window.renderWidget(full, ACT);
+  assert.match(full.querySelector('.w-act-now').textContent, /Reading track 7 of 14: Track Seven/);
+  assert.match(full.querySelector('.w-act-now').textContent, /5 of 14 done · started 10 min ago/);
+  assert.deepEqual([...full.querySelectorAll('.w-act-mark')].map((m) => m.textContent), ['✓', '✗']);
+  assert.match(full.querySelector('.w-act-recent').textContent, /2 h ago · 11 min · 17 tracks/);
+  assert.equal(full.querySelector('a.w-act-link').getAttribute('href'), 'https://arm.example.com');
+
+  const idle = doc.createElement('div');
+  window.renderWidget(idle, { type: 'arm.status', shape: 'activity', data: { state: 'idle', recent: [] } }, { size: 'XS' });
+  assert.ok(idle.querySelector('i.w-act-dot.act-idle'));
+});
+
 test('a stat widget formats its value and says its status in words', async () => {
   const { window, doc } = await boot();
   const el = doc.createElement('div');
