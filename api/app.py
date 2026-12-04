@@ -1903,6 +1903,7 @@ async def widget_action(def_id: int, body: dict[str, Any], request: Request,
     except widgets.ActionError as exc:
         raise HTTPException(exc.status, exc.message) from None
     widgets.CACHE.forget(cls, config)
+    widgets.CACHE.forget_type("combined.week")     # it shows this widget's chores too
     return {"ok": True, "result": result}
 
 

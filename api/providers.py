@@ -1151,7 +1151,10 @@ class CombinedWeek(Provider):
             "rows": [{"label": ((p.get("data") or {}).get("label") or ref), "def": d, "events": week.events_of(p, d),
                       "app": APP_OF.get(ref),
                       "legend": (p.get("data") or {}).get("legend"),
-                      "day_url": week.day_url((p.get("data") or {}).get("inbox_url"))}
+                      "day_url": week.day_url((p.get("data") or {}).get("inbox_url")),
+                      # The source's own actions: a chore here opens the same
+                      # sheet as in its widget, and acts through that widget.
+                      **week.actions_of(p)}
                      for p, d, ref in rows if p and not p.get("error")]}
         r = week.span([p for p, _, _ in marks + rows])
         if r:
