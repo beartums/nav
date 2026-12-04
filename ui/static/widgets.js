@@ -562,6 +562,14 @@ function renderActivity(el, d, opts) {
     var tip = (d.label ? d.label + ': ' : '') + word + (now ? ' — ' + now.title : '');
     dot.title = tip; dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', tip);
     el.appendChild(dot);
+    // The headline beside the dot whenever the cell is wide enough (a container
+    // query in nav.css hides it in a one-cell XS): aria-hidden, the dot says it.
+    if (d.label) {
+      var name = div('w-act-xs-label', d.label);
+      name.setAttribute('aria-hidden', 'true');
+      name.title = tip;
+      el.appendChild(name);
+    }
     return;
   }
   if (d.label) { el.appendChild(div('w-label', d.label)); }
