@@ -18,9 +18,18 @@ Catalog shape:
   {"groups": [{"name": "Backups", "description": "..."}],
    "jobs": [{"id", "name", "group", "description", "kind",
              cronjob: "namespace", "cronjob", "manifest" (repo path; absent =
-                      the schedule is not editable from nav), "run" (bool)
+                      the schedule is not editable from nav), "run" (bool),
+                      "params" (optional: [{"name", "pattern", "description"}]
+                      -- environment variables a run may be given; see below)
              github:  "workflow" (file name), "schedule", "run" (bool)
              host:    "where", "schedule", "command"}]}
+
+Run parameters: a cronjob entry may declare "params". `POST .../run` with
+{"params": {"NAME": "value"}} then creates the Job with those variables added
+to (or replacing the same name in) every container's env. Each value must
+match its declared pattern in full; an undeclared name, a non-string value or
+a job that declares none is refused. Omitting "params" runs the job as its
+schedule would.
 
 Cluster access: list/get CronJobs and Jobs cluster-wide; create Jobs only in
 the namespaces whose jobs may be run from here (RBAC in the deployment). A
@@ -28,6 +37,7 @@ catalog job with "run": false never offers Run now, whatever RBAC allows.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -40,6 +50,9 @@ from health import K8S, SA
 CATALOG = os.environ.get("NAV_JOBS_CATALOG", "").strip()
 KINDS = {"cronjob", "github", "host"}
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+PARAM_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+PARAM_MAX = 4096          # characters per value, whatever the pattern allows
+JOB_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 
 # --- the catalog -----------------------------------------------------------
@@ -68,7 +81,42 @@ def check(cat: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"job {j['id']}: a cronjob needs namespace and cronjob")
         if j["kind"] == "github" and not j.get("workflow"):
             raise ValueError(f"job {j['id']}: a github job needs workflow")
+        if "params" in j:
+            if j["kind"] != "cronjob" or not isinstance(j["params"], list):
+                raise ValueError(f"job {j['id']}: params is a list, and only for a cronjob")
+            names = set()
+            for p in j["params"]:
+                name, pat = (p or {}).get("name", ""), (p or {}).get("pattern", "")
+                if not PARAM_NAME.match(name) or name in names:
+                    raise ValueError(f"job {j['id']}: param name {name!r} missing, malformed or repeated")
+                names.add(name)
+                try:
+                    re.compile(pat)
+                except (re.error, TypeError):
+                    raise ValueError(f"job {j['id']}: param {name}: pattern {pat!r} is not a regex")
+                if not pat:
+                    raise ValueError(f"job {j['id']}: param {name} needs a pattern")
     return cat
+
+
+def check_params(j: dict[str, Any], given: Any) -> dict[str, str]:
+    """The run's parameters, each checked against the catalog. ValueError on
+    anything not declared, not a string, or not matching its pattern in full."""
+    if given is None or given == {}:
+        return {}
+    if not isinstance(given, dict):
+        raise ValueError("params: an object of NAME: value")
+    declared = {p["name"]: p["pattern"] for p in j.get("params") or []}
+    if not declared:
+        raise ValueError(f"{j['name']} takes no parameters")
+    out = {}
+    for name, value in given.items():
+        if name not in declared:
+            raise ValueError(f"{j['name']} takes no parameter {name!r} (only {', '.join(sorted(declared))})")
+        if not isinstance(value, str) or len(value) > PARAM_MAX or not re.fullmatch(declared[name], value):
+            raise ValueError(f"{name}: not a value this job accepts")
+        out[name] = value
+    return out
 
 
 # --- cron text --------------------------------------------------------------
@@ -164,15 +212,22 @@ def cronjob_live(cj: dict[str, Any] | None, jobs: list[dict[str, Any]]) -> dict[
             "last": last}
 
 
-def job_from_cronjob(cj: dict[str, Any], who: str, now: float | None = None) -> dict[str, Any]:
-    """The Job `kubectl create job --from=cronjob/<name>` would create."""
+def job_from_cronjob(cj: dict[str, Any], who: str, now: float | None = None,
+                     env: dict[str, str] | None = None) -> dict[str, Any]:
+    """The Job `kubectl create job --from=cronjob/<name>` would create, plus
+    `env` (already checked) set in every container."""
     meta = cj["metadata"]
-    tmpl = cj["spec"]["jobTemplate"]
+    tmpl = copy.deepcopy(cj["spec"]["jobTemplate"])
     stamp = time.strftime("%m%d%H%M%S", time.gmtime(now or time.time()))
     name = f"{meta['name'][:63 - len(stamp) - 5]}-nav-{stamp}"
     annotations = dict((tmpl.get("metadata") or {}).get("annotations") or {})
     annotations["cronjob.kubernetes.io/instantiate"] = "manual"
     annotations["nav/started-by"] = who
+    if env:
+        annotations["nav/params"] = json.dumps(env, sort_keys=True)
+        for c in tmpl["spec"]["template"]["spec"].get("containers") or []:
+            rest = [e for e in c.get("env") or [] if e.get("name") not in env]
+            c["env"] = rest + [{"name": k, "value": v} for k, v in sorted(env.items())]
     return {
         "apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": name, "namespace": meta["namespace"],
@@ -265,21 +320,26 @@ async def status(cat: dict[str, Any]) -> dict[str, Any]:
     return {"groups": cat.get("groups", []), "jobs": out, "can_pr": access.enabled()}
 
 
-async def run(cat: dict[str, Any], job_id: str, who: str) -> dict[str, Any]:
+async def run(cat: dict[str, Any], job_id: str, who: str, params: Any = None) -> dict[str, Any]:
     j = next((x for x in cat["jobs"] if x["id"] == job_id), None)
     if j is None:
         raise KeyError(job_id)
     if not j.get("run"):
         raise PermissionError(f"{j['name']} is not run from nav")
+    env = check_params(j, params)   # ValueError before anything is created
     if j["kind"] == "cronjob":
         async with _k8s() as k:
             r = await k.get(f"/apis/batch/v1/namespaces/{j['namespace']}/cronjobs/{j['cronjob']}")
             r.raise_for_status()
-            body = job_from_cronjob(r.json(), who)
+            body = job_from_cronjob(r.json(), who, env=env)
             c = await k.post(f"/apis/batch/v1/namespaces/{j['namespace']}/jobs", json=body)
             if c.status_code >= 400:
                 raise RuntimeError(f"the cluster refused: {c.status_code} {c.json().get('message', '')[:200]}")
-            return {"started": c.json()["metadata"]["name"]}
+            name = c.json()["metadata"]["name"]
+            return {"started": name, "namespace": j["namespace"],
+                    "status": f"api/admin/jobs/{j['id']}/runs/by-name/{name}"}
+    if env:
+        raise ValueError("only a cronjob takes parameters")
     if j["kind"] == "github":
         async with access._client() as gh:
             r = await gh.post(f"/repos/{access.REPO}/actions/workflows/{j['workflow']}/dispatches",
@@ -326,6 +386,36 @@ async def _read(path: str) -> str:
         r = await gh.get(f"/repos/{access.REPO}/contents/{path}", params={"ref": access.BASE})
         r.raise_for_status()
         return base64.b64decode(r.json()["content"]).decode()
+
+
+async def run_status(cat: dict[str, Any], job_id: str, name: str, tail: int = 50) -> dict[str, Any] | None:
+    """One run of a catalogued CronJob, live from the cluster: its state and
+    the end of its log. None when the cluster no longer has it (the caller
+    falls back to the recorded row). A Job not made by this entry's CronJob
+    is refused, so this reads nothing the catalog doesn't list."""
+    j = next((x for x in cat["jobs"] if x["id"] == job_id), None)
+    if j is None or j["kind"] != "cronjob":
+        raise KeyError(job_id)
+    if not JOB_NAME.match(name):
+        raise ValueError("not a Job name")
+    async with _k8s() as k:
+        r = await k.get(f"/apis/batch/v1/namespaces/{j['namespace']}/jobs/{name}")
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        job = r.json()
+    owners = job["metadata"].get("ownerReferences") or []
+    if not any(o.get("kind") == "CronJob" and o.get("name") == j["cronjob"] for o in owners):
+        raise PermissionError(f"{name} is not a run of {j['name']}")
+    row = run_row(job, job_id)
+    try:
+        log = await logs(j["namespace"], name, tail=tail)
+    except Exception:
+        log = None
+    params = (job["metadata"].get("annotations") or {}).get("nav/params")
+    return {"name": name, "job_id": job_id, "state": row["state"], "started_at": row["started_at"],
+            "finished_at": row["finished_at"], "started_by": row["started_by"],
+            "params": json.loads(params) if params else {}, "log": log, "log_source": "live" if log is not None else "none"}
 
 
 # --- logs and history ---------------------------------------------------------

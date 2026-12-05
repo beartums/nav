@@ -2061,16 +2061,58 @@ async def job_run(uid: str, _: str = Depends(require_admin)) -> dict[str, Any]:
 
 
 @app.post("/api/admin/jobs/{job_id}/run")
-async def run_job(job_id: str, who: str = Depends(require_admin)) -> dict[str, Any]:
+async def run_job(job_id: str, request: Request, who: str = Depends(require_admin)) -> dict[str, Any]:
+    """Start a run now. Optional body {"params": {"NAME": "value"}}: only names
+    the catalog entry declares, each matching its pattern (jobs.check_params)."""
     cat = _jobs_catalog()
+    raw = await request.body()
     try:
-        return await jobs.run(cat, job_id, who)
+        body = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        raise HTTPException(400, "the body is not JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, 'the body is an object: {"params": {...}}')
+    try:
+        return await jobs.run(cat, job_id, who, body.get("params"))
     except KeyError:
         raise HTTPException(404, f"no job {job_id}")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     except PermissionError as exc:
         raise HTTPException(403, str(exc))
     except (RuntimeError, httpx.HTTPError) as exc:
         raise HTTPException(502, str(exc) or type(exc).__name__)
+
+
+@app.get("/api/admin/jobs/{job_id}/runs/by-name/{name}")
+async def job_run_by_name(job_id: str, name: str, tail: int = Query(50, ge=1, le=400),
+                          _: str = Depends(require_admin)) -> dict[str, Any]:
+    """One run by the Job name Run now returned, for a caller to poll: state
+    (pending | running | ok | failed, or gone) and the end of its log. Live
+    from the cluster; once the Job is gone, the recorded row."""
+    cat = _jobs_catalog()
+    try:
+        out = await jobs.run_status(cat, job_id, name, tail=tail) if jobs.in_cluster() else None
+    except KeyError:
+        raise HTTPException(404, f"no cronjob {job_id}")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"the cluster: {type(exc).__name__}")
+    if out is not None:
+        return out
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT * FROM job_runs WHERE job_id = %s AND name = %s", (job_id, name))
+        row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "no such run")
+    got = _run_out(row)
+    tail_text = "\n".join((row["log_tail"] or "").splitlines()[-tail:])
+    return {"name": name, "job_id": job_id, "state": got["state"], "started_at": got["started_at"],
+            "finished_at": got["finished_at"], "started_by": got["started_by"], "params": {},
+            "log": tail_text or None, "log_source": "kept" if row["log_tail"] else "none"}
 
 
 @app.post("/api/admin/jobs/schedule")

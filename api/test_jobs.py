@@ -125,5 +125,66 @@ class Catalog(unittest.TestCase):
                 jobs.check(bad)
 
 
+PJOB = {"id": "repair", "name": "Repair", "kind": "cronjob", "namespace": "tools", "cronjob": "repair", "run": True,
+        "params": [{"name": "ITEM_IDS", "pattern": "^[0-9]+(,[0-9]+){0,199}$"}]}
+CJ_ENV = {"metadata": {"name": "repair", "namespace": "tools", "uid": "cj-2"},
+          "spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [
+              {"name": "a", "env": [{"name": "TZ", "value": "UTC"}, {"name": "ITEM_IDS", "value": "old"}]},
+              {"name": "b"}]}}}}}}
+
+
+class Params(unittest.TestCase):
+    def test_accepts_declared_and_matching(self):
+        self.assertEqual(jobs.check_params(PJOB, {"ITEM_IDS": "1,22,333"}), {"ITEM_IDS": "1,22,333"})
+        self.assertEqual(jobs.check_params(PJOB, None), {})
+        self.assertEqual(jobs.check_params(PJOB, {}), {})
+
+    def test_refuses(self):
+        for bad in ({"OTHER": "1"}, {"ITEM_IDS": "1;rm -rf /"}, {"ITEM_IDS": "1,"}, {"ITEM_IDS": ""},
+                    {"ITEM_IDS": 1}, {"ITEM_IDS": "1\n2"}, {"ITEM_IDS": ",".join(["1"] * 201)}, ["ITEM_IDS"], "x"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                jobs.check_params(PJOB, bad)
+        with self.assertRaises(ValueError):
+            jobs.check_params({**PJOB, "params": []}, {"ITEM_IDS": "1"})
+        with self.assertRaises(ValueError):
+            jobs.check_params({k: v for k, v in PJOB.items() if k != "params"}, {"ITEM_IDS": "1"})
+
+    def test_env_added_to_every_container_and_replaces(self):
+        b = jobs.job_from_cronjob(CJ_ENV, "eric", now=0, env={"ITEM_IDS": "5,6"})
+        a, c = b["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(a["env"], [{"name": "TZ", "value": "UTC"}, {"name": "ITEM_IDS", "value": "5,6"}])
+        self.assertEqual(c["env"], [{"name": "ITEM_IDS", "value": "5,6"}])
+        self.assertEqual(b["metadata"]["annotations"]["nav/params"], '{"ITEM_IDS": "5,6"}')
+        # the CronJob itself is untouched
+        self.assertEqual(CJ_ENV["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"][1]["value"], "old")
+        self.assertNotIn("env", CJ_ENV["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][1])
+
+    def test_no_env_no_annotation(self):
+        b = jobs.job_from_cronjob(CJ_ENV, "eric", now=0)
+        self.assertNotIn("nav/params", b["metadata"]["annotations"])
+
+    def test_catalog_params_checked(self):
+        cat = lambda p, kind="cronjob": {"groups": [{"name": "G"}], "jobs": [
+            {"id": "a", "name": "A", "group": "G", "kind": kind, "namespace": "n", "cronjob": "c", "workflow": "w", "params": p}]}
+        self.assertTrue(jobs.check(cat([{"name": "ITEM_IDS", "pattern": "^[0-9]+$"}])))
+        for bad in ([{"name": "lower", "pattern": "x"}], [{"name": "A", "pattern": "("}], [{"name": "A"}],
+                    [{"name": "A", "pattern": "x"}, {"name": "A", "pattern": "y"}], "A"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                jobs.check(cat(bad))
+        with self.assertRaises(ValueError):
+            jobs.check(cat([{"name": "A", "pattern": "x"}], kind="github"))
+
+    def test_run_refuses_bad_params_before_touching_the_cluster(self):
+        import asyncio
+        def boom():
+            raise AssertionError("the cluster must not be called")
+        orig, jobs._k8s = jobs._k8s, boom
+        try:
+            with self.assertRaises(ValueError):
+                asyncio.run(jobs.run({"jobs": [PJOB]}, "repair", "eric", {"ITEM_IDS": "x"}))
+        finally:
+            jobs._k8s = orig
+
+
 if __name__ == "__main__":
     unittest.main()
