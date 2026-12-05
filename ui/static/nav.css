@@ -942,6 +942,25 @@ ul.wx-days li { display:flex; align-items:center; gap:6px; padding:2px 0; }
 .scroller:hover::-webkit-scrollbar-thumb { background:color-mix(in srgb, var(--muted) 45%, transparent); }
 .w-dragscroll, .w-dragscroll * { cursor:grabbing !important; user-select:none; }
 .wx-h-lo { color:var(--muted); font-weight:400; }
+/* The pop-up's hours: a day picked from the week, scrolling sideways. */
+.wx-dh-head { display:flex; align-items:center; gap:8px; margin:2px 0 2px; }
+.wx-dh-day { flex:1; min-width:0; font-size:12px; font-weight:600; white-space:nowrap;
+             overflow:hidden; text-overflow:ellipsis; }
+.wx-dh-scroll { overflow-x:auto; overflow-y:hidden; }
+.wx-dh-inner { display:flex; flex-direction:column; }
+.wx-chart.wx-dh-chart { width:auto; height:40px; flex:0 0 auto; }
+.wx-chart .wx-wind-line { stroke:var(--series-4); }
+.wx-dh-nowbar { fill:var(--line); opacity:.6; }
+.wx-dh-hours .wx-h { flex:0 0 46px; width:46px; gap:1px; line-height:1.2; }
+.wx-dh-hours .wx-h-p { font-size:10px; }
+.wx-dh-scroll[data-mode="temp"] .wx-h-p { color:var(--series-1); }
+.wx-h-now .wx-h-t { color:var(--fg); font-weight:600; }
+.wx-h-past { opacity:.5; }
+.wx-arrow { stroke-width:1.8; }
+ul.wx-days li.wx-d-pick { cursor:pointer; border-radius:5px; padding:2px 4px; margin:0 -4px; }
+ul.wx-days li.wx-d-pick:hover { background:color-mix(in srgb, var(--line) 55%, transparent); }
+ul.wx-days li.wx-d-pick[aria-pressed="true"] { background:var(--line); }
+ul.wx-days li.wx-d-pick:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .widget.wx-L .wx-details { margin:2px 0; }
 
 /* A new page or nav-api has landed (main.js versionNote). */

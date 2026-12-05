@@ -498,7 +498,7 @@ function wxHourly(d, n, chart, step, pops) {
 
 /** The week: day, icon, rain chance, and the low-to-high range on one scale
  *  shared by every day, so the bars compare. */
-function wxDaily(d) {
+function wxDaily(d, pick) {
   var days = d.daily;
   var lows = days.map(function (x) { return x.lo; }).filter(function (v) { return v != null; });
   var highs = days.map(function (x) { return x.hi; }).filter(function (v) { return v != null; });
@@ -522,9 +522,180 @@ function wxDaily(d) {
     li.appendChild(bar);
     li.appendChild(div('wx-d-hi', wxTemp(x.hi)));
     li.title = wxDay(x.date, i) + ': ' + x.text + ', ' + wxTemp(x.lo) + ' to ' + wxTemp(x.hi);
+    if (pick) {
+      // The pop-up: a day is a button that shows its hours.
+      li.className = 'wx-d-pick';
+      li.setAttribute('role', 'button');
+      li.tabIndex = 0;
+      li.setAttribute('aria-pressed', String(i === 0));
+      li.title += ' \u2014 show its hours';
+      wxKeepFocus(li);
+      var go = function (ev) {
+        ev.stopPropagation(); ev.preventDefault();
+        Array.prototype.forEach.call(ul.children, function (o, j) { o.setAttribute('aria-pressed', String(j === i)); });
+        pick(i);
+      };
+      li.addEventListener('click', go);
+      li.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { go(ev); } });
+    }
     ul.appendChild(li);
   });
   return ul;
+}
+
+/** A press inside the pop-up must not take focus from the widget it opened
+ *  from: the widget's blur closes the pop-up (Safari does not focus a pressed
+ *  button, so the blur would say "nowhere"). The click still comes. Not a
+ *  drag start either: the cell is draggable while arranging. */
+function wxKeepFocus(b) {
+  b.addEventListener('mousedown', function (ev) { ev.stopPropagation(); ev.preventDefault(); });
+}
+
+var WX_COL = 46;                   // one hour in the pop-up's day of hours
+
+function wxCompass(deg) {
+  return ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][
+    Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+}
+
+/** An arrow the way the wind blows: reported as where it comes FROM, so
+ *  north (0) points down. */
+function wxArrow(deg, px) {
+  var s = svgEl('svg', { viewBox: '0 0 16 16', width: px, height: px, class: 'wx-ico wx-arrow',
+                         'aria-hidden': 'true', style: 'width:' + px + 'px;height:' + px + 'px' });
+  var g = svgEl('g', { transform: 'rotate(' + Math.round(deg) + ' 8 8)' });
+  g.appendChild(svgEl('path', { d: 'M8 2v11M4.5 9.5L8 13l3.5-3.5' }));
+  s.appendChild(g);
+  return s;
+}
+
+function wxDayName(iso, i) {
+  if (i === 0) { return 'Today'; }
+  var p = iso.split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(p[0], p[1] - 1, p[2])));
+}
+
+/** The pop-up's hours: all of one day (today unless a day is picked),
+ *  scrolling sideways, today's starting at the current hour. Temperature
+ *  with rain chance, or wind speed and direction: a pressed-button toggle,
+ *  remembered per widget (localStorage: a convenience). */
+function wxDayHours(d, opts) {
+  var key = 'nav.wx.hm.' + (opts.key || 'preview');
+  var unit = (d.units && d.units.wind) || '';
+  var mode = 'temp', day = 0;
+  try { mode = localStorage.getItem(key) === 'wind' ? 'wind' : 'temp'; } catch (e) { /* none */ }
+  var box = div('wx-dh');
+  var head = div('wx-dh-head');
+  var name = div('wx-dh-day');
+  head.appendChild(name);
+  var tog = div('wx-toggle');
+  tog.setAttribute('role', 'group');
+  tog.setAttribute('aria-label', 'Hours show');
+  [['temp', 'Temp', 'Temperature and rain chance by the hour'],
+   ['wind', 'Wind', 'Wind speed' + (unit ? ' (' + unit + ')' : '') + ' and direction by the hour']].forEach(function (m) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.mode = m[0];
+    b.textContent = m[1];
+    b.title = m[2];
+    wxKeepFocus(b);
+    b.addEventListener('click', function (ev) {
+      ev.stopPropagation(); ev.preventDefault();
+      mode = m[0];
+      try { localStorage.setItem(key, mode); } catch (e) { /* none */ }
+      draw(true);
+    });
+    tog.appendChild(b);
+  });
+  head.appendChild(tog);
+  box.appendChild(head);
+  var sc = div('wx-dh-scroll scroller');
+  // A mouse wheel scrolls the hours sideways; a mouse can drag them too.
+  sc.addEventListener('wheel', function (ev) {
+    if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX) || sc.scrollWidth <= sc.clientWidth) { return; }
+    sc.scrollLeft += ev.deltaY;
+    ev.preventDefault();
+  }, { passive: false });
+  if (typeof dragToScroll === 'function') { dragToScroll(sc); }
+  box.appendChild(sc);
+
+  function scrollTo(x) {
+    sc.scrollLeft = x;
+    // Off the page, or not laid out yet: again once it is.
+    requestAnimationFrame(function () { sc.scrollLeft = x; });
+  }
+  function draw(keep) {
+    var x = d.daily[day] || {}, hrs = x.hours || [];
+    var nowAt = day === 0 ? hrs.findIndex(function (h) { return h.t.slice(0, 13) === (d.current.time || '').slice(0, 13); }) : -1;
+    name.textContent = wxDayName(x.date || '', day) + (mode === 'wind' && unit ? ' \u00b7 wind, ' + unit : '');
+    Array.prototype.forEach.call(tog.children, function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+    });
+    var left = sc.scrollLeft;
+    sc.innerHTML = '';
+    var inner = div('wx-dh-inner');
+    inner.style.width = hrs.length * WX_COL + 'px';
+    var W = hrs.length * WX_COL, H = 40;
+    var key2 = mode === 'wind' ? 'wind' : 'temp';
+    var vals = hrs.map(function (h) { return h[key2]; }).filter(function (v) { return v != null; });
+    if (vals.length) {
+      var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
+      // Wind from calm, so its line's height reads as strength.
+      var lo = mode === 'wind' ? 0 : vmin, hi = Math.max(vmax, lo + (mode === 'wind' ? 10 : 1));
+      var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, class: 'wx-chart wx-dh-chart',
+                               role: 'img', 'aria-label': mode === 'wind'
+                                 ? 'Wind ' + Math.round(vmin) + ' to ' + Math.round(vmax) + ' ' + unit
+                                 : 'Temperature ' + wxTemp(vmin) + ' to ' + wxTemp(vmax) });
+      if (nowAt >= 0) {
+        svg.appendChild(svgEl('rect', { x: nowAt * WX_COL, y: 0, width: WX_COL, height: H, class: 'wx-dh-nowbar' }));
+      }
+      if (mode === 'temp') {
+        hrs.forEach(function (h, i) {
+          if (h.pop) {
+            var bh = (h.pop / 100) * (H * 0.45);
+            svg.appendChild(svgEl('rect', { x: i * WX_COL + WX_COL * 0.25, y: H - bh, width: WX_COL * 0.5,
+                                            height: bh, rx: 1, class: 'wx-pop' }));
+          }
+        });
+      }
+      var dpath = '', pen = false;
+      hrs.forEach(function (h, i) {
+        var v = h[key2];
+        if (v == null) { pen = false; return; }
+        var y = 5 + (1 - (v - lo) / (hi - lo)) * (H * (mode === 'temp' ? 0.5 : 0.8) - 5);
+        dpath += (pen ? 'L' : 'M') + (i * WX_COL + WX_COL / 2).toFixed(1) + ' ' + y.toFixed(1);
+        pen = true;
+      });
+      svg.appendChild(svgEl('path', { d: dpath, class: 'wx-line' + (mode === 'wind' ? ' wx-wind-line' : '') }));
+      inner.appendChild(svg);
+    }
+    var row = div('wx-hours wx-dh-hours');
+    hrs.forEach(function (h, i) {
+      var c = div('wx-h' + (i === nowAt ? ' wx-h-now' : '') + (nowAt >= 0 && i < nowAt ? ' wx-h-past' : ''));
+      var wind = h.wind != null ? Math.round(h.wind) + ' ' + unit + (h.dir != null ? ' from ' + wxCompass(h.dir) : '') : '';
+      c.title = wxHour(h.t) + ': ' + wxTemp(h.temp) + ', ' + h.text +
+                (h.pop != null ? ', rain ' + Math.round(h.pop) + '%' : '') + (wind ? ', wind ' + wind : '');
+      c.appendChild(div('wx-h-t', i === nowAt ? 'Now' : wxHour(h.t)));
+      if (mode === 'wind') {
+        c.appendChild(h.dir != null ? wxArrow(h.dir, 16) : div('wx-h-noarrow', '–'));
+        c.appendChild(div('wx-h-v', h.wind != null ? String(Math.round(h.wind)) : '–'));
+        c.appendChild(div('wx-h-p', h.dir != null ? wxCompass(h.dir) : ''));
+      } else {
+        c.appendChild(wxIcon(h.icon, h.is_day, 16));
+        c.appendChild(div('wx-h-v', wxTemp(i === nowAt && d.current.temp != null ? d.current.temp : h.temp)));
+        c.appendChild(div('wx-h-p', wxPop(h.pop)));
+      }
+      row.appendChild(c);
+    });
+    inner.appendChild(row);
+    sc.appendChild(inner);
+    sc.dataset.mode = mode;
+    if (keep) { scrollTo(left); } else { scrollTo(Math.max(0, nowAt) * WX_COL); }
+  }
+  box.wxShowDay = function (i) { day = i; draw(false); };
+  draw(false);
+  return box;
 }
 
 var WX_SPANS = { XS: [2, 2], S: [4, 2], M: [4, 4], L: [8, 6], XL: [12, 6], W: [24, 2] };
@@ -597,10 +768,14 @@ function renderWeather(el, d, opts) {
   // the widget each), hourly in the hover view.
   // Short of the full height: no chart, and as many days as fit (22px each).
   var roomy = !room || room.h >= 300;
-  left.appendChild(wxHourly(d, c < 12 ? 6 : 8, roomy, sp ? 3 : 1));
+  // The full view (the pop-up): pick a day, its hours scroll; temp or wind.
+  var byDay = !sp && d.daily.length && d.daily.every(function (x) { return x.hours && x.hours.length; });
+  var dh = byDay ? wxDayHours(d, opts) : null;
+  left.appendChild(dh || wxHourly(d, c < 12 ? 6 : 8, roomy, sp ? 3 : 1));
   body.appendChild(left);
   var right = div('wx-col');
-  right.appendChild(wxDaily(roomy ? d : Object.assign({}, d, { daily: d.daily.slice(0, Math.max(2, Math.floor((room.h - 95) / 22))) })));
+  right.appendChild(wxDaily(roomy ? d : Object.assign({}, d, { daily: d.daily.slice(0, Math.max(2, Math.floor((room.h - 95) / 22))) }),
+                            dh ? dh.wxShowDay : null));
   body.appendChild(right);
   el.appendChild(body);
 }
