@@ -344,14 +344,46 @@ function peekNow(cell) {
   return !!cell.querySelector('.cal-is-agenda');
 }
 
-var PEEK = null;       // { el, cell, timer }
+var PEEK = null;       // { el, cell, timer, closing }
+// Leaving the cell or the pop-up closes it after this long, so the pointer can
+// cross the gap between them; entering either one again cancels it.
+var PEEK_CLOSE_MS = 200;
 
 function closePeek() {
   if (!PEEK) { return; }
-  clearTimeout(PEEK.timer);
-  if (PEEK.el && PEEK.el.parentNode) { PEEK.el.parentNode.removeChild(PEEK.el); }
-  PEEK = null;
+  var was = PEEK;
+  PEEK = null;     // first: removing a focused pop-up fires focusout, which closes again
+  clearTimeout(was.timer);
+  clearTimeout(was.closing);
+  if (was.el && was.el.parentNode) { was.el.parentNode.removeChild(was.el); }
 }
+
+function peekLater() {
+  if (!PEEK) { return; }
+  clearTimeout(PEEK.closing);
+  PEEK.closing = setTimeout(closePeek, PEEK_CLOSE_MS);
+}
+function peekStay() { if (PEEK) { clearTimeout(PEEK.closing); } }
+
+/** Is `t` part of the open pop-up family: the cell, the pop-up, or a pop-up
+ *  of its own (a calendar day, a sheet)? */
+function inPeek(t) {
+  if (!PEEK || !t || !t.closest) { return false; }
+  return PEEK.cell.contains(t) || !!(PEEK.el && PEEK.el.contains(t)) || !!t.closest('.w-peek');
+}
+
+/** Everything Tab can reach, in order, pop-ups left out. */
+function tabStops() {
+  return [].slice.call(document.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]'))
+    .filter(function (e) { return e.tabIndex >= 0 && !e.closest('.w-peek') && e.offsetParent !== null; });
+}
+
+// A tap outside the cell and its pop-up closes it (touch has no "leave").
+document.addEventListener('pointerdown', function (ev) {
+  if (ev.pointerType === 'mouse' || !PEEK || inPeek(ev.target)) { return; }
+  closePeek();
+}, true);
 
 /** The payload for a definition: cached, or fetched once and cached. A
  *  library entry may be placed nowhere, so nothing has loaded it yet. */
@@ -417,12 +449,38 @@ function showPeek(cell, defId, payload) {
   top = Math.min(Math.max(8, top), Math.max(8, innerHeight - ph - 8));
   pop.style.left = left + 'px';
   pop.style.top = top + 'px';
-  PEEK = { el: pop, cell: cell, timer: null };
+  PEEK = { el: pop, cell: cell, timer: null, closing: null };
+  // `over`: the pointer is on it, so a blur with nowhere to go (a click on
+  // its text; Safari never focuses a clicked link) is not leaving it.
+  pop.addEventListener('mouseenter', function () { peekStay(); if (PEEK) { PEEK.over = true; } });
   pop.addEventListener('mouseleave', function (ev) {
+    if (PEEK) { PEEK.over = false; }
     // Into a pop-up of its own (a day, a mark, the weather): it stays open.
     var to = ev.relatedTarget;
     if (to && to.closest && to.closest('.cal-day-pop')) { return; }
-    if (!cell.contains(to)) { closePeek(); }
+    if (!cell.contains(to)) { peekLater(); }
+  });
+  // Keyboard: focus may move between the cell and the pop-up; out of both closes it.
+  pop.addEventListener('focusout', function (ev) {
+    if (!inPeek(ev.relatedTarget) && !(PEEK && PEEK.over)) { closePeek(); }
+  });
+  pop.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') { cell.focus(); closePeek(); return; }
+    if (ev.key !== 'Tab') { return; }
+    // The pop-up sits at the end of the page, so Tab out of it goes back to
+    // where the cell is: Shift+Tab from its first stop to the cell, Tab from
+    // its last to whatever follows the cell.
+    var mine = [].slice.call(pop.querySelectorAll('a[href], button:not([disabled]), input, select, textarea, [tabindex]'))
+      .filter(function (e) { return e.tabIndex >= 0; });
+    if (!mine.length) { return; }
+    if (ev.shiftKey && document.activeElement === mine[0]) {
+      ev.preventDefault(); cell.focus();
+    } else if (!ev.shiftKey && document.activeElement === mine[mine.length - 1]) {
+      ev.preventDefault();
+      var stops = tabStops(), next = stops[stops.indexOf(cell) + 1];
+      closePeek();
+      if (next) { next.focus(); }
+    }
   });
 }
 
@@ -452,26 +510,43 @@ function peekOnHover(cell, defId) {
   // Focusable so the keyboard gets the same full view.
   if (!cell.hasAttribute('tabindex')) { cell.tabIndex = 0; }
   cell.addEventListener('mouseenter', function () {
-    if (PEEK && PEEK.cell === cell) { return; }
+    if (PEEK && PEEK.cell === cell) { peekStay(); return; }
     if (!peekNow(cell)) { closePeek(); return; }
     closePeek();
-    PEEK = { el: null, cell: cell, timer: setTimeout(function () { openPeek(cell, defId); }, 300) };
+    PEEK = { el: null, cell: cell, timer: setTimeout(function () { openPeek(cell, defId); }, 300), closing: null };
   });
   cell.addEventListener('mouseleave', function (ev) {
-    if (PEEK && PEEK.el && PEEK.el.contains(ev.relatedTarget)) { return; }
+    if (!PEEK || PEEK.cell !== cell) { return; }
+    if (PEEK.el && PEEK.el.contains(ev.relatedTarget)) { return; }
+    // Not open yet: passing over, so it never opens. Open: a moment to reach it.
+    if (PEEK.el) { peekLater(); } else { closePeek(); }
+  });
+  // A tap opens it at once (the hover pause is for a passing mouse).
+  cell.addEventListener('pointerup', function (ev) {
+    if (ev.pointerType === 'mouse' || (PEEK && PEEK.cell === cell) || !peekNow(cell)) { return; }
     closePeek();
+    PEEK = { el: null, cell: cell, timer: null, closing: null };
+    openPeek(cell, defId);
   });
   cell.addEventListener('focus', function () {
+    if (PEEK && PEEK.cell === cell && PEEK.el) { return; }    // back from its pop-up
     closePeek();
     if (!peekNow(cell)) { return; }
-    PEEK = { el: null, cell: cell, timer: null };
+    PEEK = { el: null, cell: cell, timer: null, closing: null };
     openPeek(cell, defId);
   });
   cell.addEventListener('blur', function (ev) {
-    if (PEEK && PEEK.el && PEEK.el.contains(ev.relatedTarget)) { return; }
+    if (inPeek(ev.relatedTarget) || (PEEK && PEEK.over)) { return; }
     closePeek();
   });
-  cell.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { closePeek(); } });
+  cell.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') { closePeek(); return; }
+    // Tab steps into the pop-up first (it lives at the end of the page).
+    if (ev.key === 'Tab' && !ev.shiftKey && ev.target === cell && PEEK && PEEK.cell === cell && PEEK.el) {
+      var first = PEEK.el.querySelector('a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])');
+      if (first) { ev.preventDefault(); first.focus(); }
+    }
+  });
 }
 
 /** The row of widgets for one group, or null when there are none to show.
