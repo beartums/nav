@@ -30,6 +30,11 @@ people in and tells nav who is asking.
   timers (described, with the command). Schedule and pause changes are staged
   and go out as one pull request on the GitOps repo. Every CronJob run is kept in
   a History view with its result and the end of its log. The logic is in `api/jobs.py`.
+  A CronJob entry can declare `params` (`[{name, pattern}]`): then another tool can
+  `POST api/admin/jobs/<id>/run` with `{"params": {"NAME": "value"}}` (each value must
+  match its pattern in full; anything undeclared is refused) to start a run with those
+  environment variables, and poll the `status` path the answer names
+  (`api/admin/jobs/<id>/runs/by-name/<job>`: state and log tail). Admin-only, like the tab.
 - **Users** (the admin tab called Access before v1.30): people × groups, with the apps each person
   reaches. For labs that keep Authentik group membership in Terraform, a click
   stages a change and **Open PR** turns the staged changes into one pull request
