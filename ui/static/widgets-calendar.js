@@ -415,15 +415,31 @@ function calDayClose() {
   if (typeof calSubClose === 'function') { calSubClose(); }
   if (!CAL_DAY) { return; }
   clearTimeout(CAL_DAY.timer);
+  clearTimeout(CAL_DAY.closing);
   if (CAL_DAY.el && CAL_DAY.el.parentNode) { CAL_DAY.el.parentNode.removeChild(CAL_DAY.el); }
   CAL_DAY = null;
 }
 
-/* A day pop-up opened by hover closes when the pointer leaves it. Opened by a
- * click -- or once you click a chore in it -- it is PINNED: it stays until you
- * click outside it, press Escape, or finish an action. That is what lets a
- * chore's actions open inside it without the pop-up vanishing on the way. */
-var CAL_EXPAND = null;      // a chore's key to open the actions of, once the pop-up is drawn
+/* A day pop-up opened by hover closes a moment after the pointer leaves both
+ * it and its day (time to cross the gap between them). Opened by a click --
+ * or once you click a chore in it -- it is PINNED: it stays until you click
+ * outside it or press Escape. That is what lets a chore's actions open inside
+ * it without the pop-up vanishing on the way. After an action the day's
+ * pop-up comes back, pinned, drawn from the new data (CAL_REOPEN). */
+var CAL_REOPEN = null;      // { def, day, until }: reopen this day's pop-up when its widget redraws
+
+/** Close the day's pop-up shortly, unless the pointer comes back (calDayStay). */
+function calDayLater(then) {
+  if (!CAL_DAY || CAL_DAY.pinned) { return; }
+  var mine = CAL_DAY;
+  clearTimeout(mine.closing);
+  mine.closing = setTimeout(function () {
+    if (CAL_DAY !== mine || mine.pinned) { return; }
+    calDayClose();
+    if (then) { then(); }
+  }, 300);
+}
+function calDayStay() { if (CAL_DAY) { clearTimeout(CAL_DAY.closing); } }
 
 function calDayOpen(cell, day, evs, today, fill, pinned) {
   calDayClose();
@@ -441,29 +457,30 @@ function calDayOpen(cell, day, evs, today, fill, pinned) {
     pop.appendChild(c);
   });
   document.body.appendChild(pop);
-  var want = CAL_EXPAND;
-  CAL_EXPAND = null;
-  // Over the cell, grown from its top-left; kept on screen.
   var r = cell.getBoundingClientRect(), pw = pop.offsetWidth || 260, ph = pop.offsetHeight || 120;
-  pop.style.left = Math.min(Math.max(8, r.left - 4), innerWidth - pw - 8) + 'px';
-  pop.style.top = Math.min(Math.max(8, r.top - 4), Math.max(8, innerHeight - ph - 8)) + 'px';
+  var left = r.left - 4, top = r.top - 4;
+  if (cell.dataset.peek === 'beside') {
+    // Beside the day, never over it: its chores stay there to click. Right,
+    // else left, else (a phone) below it, else above.
+    if (r.right + 2 + pw <= innerWidth - 8) { left = r.right + 2; }
+    else if (r.left - 2 - pw >= 8) { left = r.left - 2 - pw; }
+    else { top = r.bottom + 2 + ph <= innerHeight - 8 || r.top - 2 - ph < 8 ? r.bottom + 2 : r.top - 2 - ph; }
+  }
+  // Otherwise over the cell, grown from its top-left. Kept on screen.
+  pop.style.left = Math.min(Math.max(8, left), innerWidth - pw - 8) + 'px';
+  pop.style.top = Math.min(Math.max(8, top), Math.max(8, innerHeight - ph - 8)) + 'px';
+  pop.addEventListener('mouseenter', calDayStay);
   pop.addEventListener('mouseleave', function (ev) {
     var to = ev.relatedTarget;
     if (CAL_DAY && CAL_DAY.pinned) { return; }
     if (to && to.closest && to.closest('.cal-sub-pop')) { return; }      // into its own pop-up
-    if (!cell.contains(to)) {
-      calDayClose();
-      // Opened from inside a widget's own pop-up, and left both: close that too.
-      if (typeof PEEK !== 'undefined' && PEEK && PEEK.el && !(to && (PEEK.el.contains(to) || PEEK.cell.contains(to)))) {
-        closePeek();
-      }
-    }
+    if (cell.contains(to)) { return; }
+    // Opened from inside a widget's own pop-up, and left both: close that too.
+    var peekToo = typeof PEEK !== 'undefined' && PEEK && PEEK.el && !(to && (PEEK.el.contains(to) || PEEK.cell.contains(to)));
+    calDayLater(function () { if (peekToo && typeof closePeek === 'function') { closePeek(); } });
   });
-  CAL_DAY = { el: pop, cell: cell, timer: null, pinned: !!pinned };
-  if (want) {
-    var chip = pop.querySelector('.cal-act[data-key="' + String(want).replace(/["\\]/g, '') + '"]');
-    if (chip) { chip.click(); }
-  }
+  CAL_DAY = { el: pop, cell: cell, timer: null, pinned: !!pinned, day: day,
+              def: CAL_RENDER ? CAL_RENDER.defId : null };
 }
 
 /** Keep the open day pop-up open (a click in it, or on its day). */
@@ -485,21 +502,28 @@ function calDayPeek(cell, day, evs, today, fill) {
     try { calDayOpen(cell, day, evs, today, fill, pinned === true); } finally { CAL_RENDER = prev; }
   }
   cell.addEventListener('mouseenter', function () {
-    if (CAL_DAY && CAL_DAY.cell === cell) { return; }
+    if (CAL_DAY && CAL_DAY.cell === cell) { calDayStay(); return; }
+    // Inside a day whose pop-up is open (its weather, its mark): the day's
+    // pop-up stays -- the pointer is on its way to it.
+    if (CAL_DAY && CAL_DAY.el && CAL_DAY.cell.contains(cell)) { return; }
+    // A chore's actions are open on the page: don't cover them on the way there.
+    if (CAL_SHEET && !CAL_SHEET_FOR) { return; }
+    if (CAL_DAY && CAL_DAY.pinned) { return; }
     calDayClose();
     CAL_DAY = { el: null, cell: cell, timer: setTimeout(open, 250) };
   });
   cell.addEventListener('mouseleave', function (ev) {
-    if (CAL_DAY && (CAL_DAY.pinned || (CAL_DAY.el && CAL_DAY.el.contains(ev.relatedTarget)))) { return; }
-    calDayClose();
+    if (!CAL_DAY || CAL_DAY.cell !== cell) { return; }
+    if (CAL_DAY.pinned || (CAL_DAY.el && CAL_DAY.el.contains(ev.relatedTarget))) { return; }
+    if (CAL_DAY.el) { calDayLater(); } else { calDayClose(); }
   });
   cell.addEventListener('click', function (ev) {
     // A click (or tap: touch has no hover) opens the day PINNED; on a day
     // already open by hover or focus it pins it; on a pinned one it closes.
     ev.stopPropagation();
     if (CAL_DAY && CAL_DAY.cell === cell && CAL_DAY.el) {
-      if (CAL_DAY.pinned && !CAL_EXPAND) { calDayClose(); return; }
-      if (!CAL_EXPAND) { calDayPin(); return; }
+      if (CAL_DAY.pinned) { calDayClose(); } else { calDayPin(); }
+      return;
     }
     open(true);
   });
@@ -509,6 +533,14 @@ function calDayPeek(cell, day, evs, today, fill) {
     calDayClose();
   });
   cell.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { calDayClose(); } });
+  // A day whose pop-up was open for an action: back, pinned, once drawn.
+  var back = CAL_REOPEN;
+  if (back && cell.dataset.day === day && ctx && back.def === ctx.defId && back.day === day) {
+    CAL_REOPEN = null;
+    if (Date.now() < back.until) {
+      setTimeout(function () { if (cell.isConnected && !CAL_DAY) { open(true); } }, 0);
+    }
+  }
 }
 
 document.addEventListener('click', function (ev) {
@@ -1294,8 +1326,14 @@ function calSheet(anchor, e, defId, d, also) {
     return calAct(defId, action, params).then(function (res) {
       pop.classList.remove('busy');
       if (action !== 'candidates') {
+        // Done from a day's pop-up: it comes back with the new state once its
+        // widget has redrawn (calDayPeek), rather than closing on you.
+        var day = CAL_DAY && CAL_DAY.el && CAL_DAY.el.contains(anchor) ? CAL_DAY : null;
         calSheetClose();
-        if (CAL_DAY && CAL_DAY.el && CAL_DAY.el.contains(anchor)) { calDayClose(); }
+        if (day) {
+          calDayClose();
+          if (day.def != null) { CAL_REOPEN = { def: day.def, day: day.day, until: Date.now() + 15000 }; }
+        }
         calRefresh(defId);
         if (also) { calRefresh(also); }
       }
@@ -1826,6 +1864,7 @@ function renderWeek(el, d, o) {
         if (people) {
           var s = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
           s.style.setProperty('--cal-c', calColor(e));
+          calActive(s, e, CAL_RENDER);
           cell.appendChild(s);
         } else { cell.appendChild(calDot(e, day)); }
       });
@@ -1834,6 +1873,8 @@ function renderWeek(el, d, o) {
       all = all.concat(evs);
     });
     marks.forEach(function (x) { all = all.concat(x.days[day] || []); });
+    col.dataset.peek = 'beside';
+    col.dataset.day = day;
     (function (day, wx) {
       calDayPeek(col, day, all, today, function (pop) {
         if (wx) {
@@ -2010,13 +2051,8 @@ function weekChoreLine(e) {
   var full = (e.who || e.initial || '') + ' — ' + (e.name || e.title || '') + (e.detail ? ' · ' + e.detail : '');
   c.title = full;
   c.setAttribute('aria-label', full);
-  if (calSource(e, CAL_RENDER)) {
-    // Its actions open in the day's pop-up (the card's click opens it pinned):
-    // one place to act, so the pop-up and a separate sheet never fight.
-    c.classList.add('cal-act-hint');
-    c.title += ' (click for actions)';
-    c.addEventListener('click', function () { CAL_EXPAND = e.key; });     // then the card's click
-  }
+  // A click opens its actions right here, as in the choreboard widget.
+  calActive(c, e, CAL_RENDER);
   var line = div('cal-pline');
   var init = document.createElement('i');
   init.className = 'cal-init';
@@ -2050,6 +2086,7 @@ function weekMarks(evs, day, n) {
     if (people) {
       var s = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
       s.style.setProperty('--cal-c', calColor(e));
+      calActive(s, e, CAL_RENDER);
       box.appendChild(s);
     } else { box.appendChild(calDot(e, day)); }
   });
@@ -2187,6 +2224,7 @@ function weekCompact(ctx, code, step, covered, redraw, key) {
     people.slice(0, room2).forEach(function (e) {
       var sI = choreMark(div('wk-init' + (e.struck ? ' cal-struck' : ''), e.initial), e);
       sI.style.setProperty('--cal-c', calColor(e));
+      calActive(sI, e, CAL_RENDER);
       line.appendChild(sI);
     });
     if (people.length > room2) { line.appendChild(div('wk-more', '+' + (people.length - room2))); }
@@ -2343,6 +2381,9 @@ function calSubPeek(anchor, fill) {
 /** The day's pop-up, as the grid's columns have it. */
 function weekPeek(ctx, cell, day, it) {
   var wx = it.wx;
+  // Beside the day, so what's in it stays clickable; marked for CAL_REOPEN.
+  cell.dataset.peek = 'beside';
+  cell.dataset.day = day;
   calDayPeek(cell, day, weekAll(it), ctx.today, function (pop) {
     // The weather and each mark open their own pop-up beside this one.
     if (wx) {
