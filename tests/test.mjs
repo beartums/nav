@@ -3969,6 +3969,53 @@ test('weather draws more as it grows', async () => {
   assert.match(full.querySelectorAll('.wx-h-t')[1].textContent, /9/);
 });
 
+test('the pop-up: a day\'s hours, all 24, today from now; a day picked shows its own; temp or wind', async () => {
+  const { window, doc } = await boot(APPS);
+  const hoursOf = (date, base) => Array.from({ length: 24 }, (_, h) => ({ t: `${date}T${String(h).padStart(2, '0')}:00`,
+    temp: base + h, pop: 20, is_day: h > 6 && h < 19, text: 'Rain', icon: 'rain', wind: h, dir: 90 }));
+  const wx = { ...WEATHER, data: { ...WEATHER.data,
+    daily: WEATHER.data.daily.map((x, i) => ({ ...x, hours: hoursOf(x.date, i * 100) })) } };
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, wx, { key: 'def9' });
+  const cells = () => [...el.querySelectorAll('.wx-dh .wx-h')];
+  assert.equal(cells().length, 24, 'the whole day');
+  assert.equal(el.querySelector('.wx-dh-day').textContent, 'Today');
+  assert.equal(cells()[8].querySelector('.wx-h-t').textContent, 'Now', 'the current hour (08:15)');
+  assert.ok(cells()[7].classList.contains('wx-h-past') && !cells()[9].classList.contains('wx-h-past'));
+  assert.equal(cells()[8].querySelector('.wx-h-v').textContent, '43°', 'now is the current reading');
+  assert.match(cells()[9].title, /wind 9 mph from E/);
+  // A day in the week: its hours, from midnight.
+  const days = el.querySelectorAll('.wx-days li.wx-d-pick');
+  assert.equal(days.length, 7);
+  assert.equal(days[0].getAttribute('aria-pressed'), 'true');
+  click(days[2]);
+  assert.equal(days[2].getAttribute('aria-pressed'), 'true');
+  assert.equal(days[0].getAttribute('aria-pressed'), 'false');
+  assert.notEqual(el.querySelector('.wx-dh-day').textContent, 'Today');
+  assert.equal(cells()[0].querySelector('.wx-h-v').textContent, '200°');
+  assert.equal(el.querySelector('.wx-dh .wx-h-past'), null, 'no past hours on a later day');
+  // Wind: an arrow turned to the bearing, the speed and the compass point.
+  const picked = el.querySelector('.wx-dh-day').textContent;
+  const btn = (m) => el.querySelector(`.wx-dh [data-mode=${m}]`);
+  assert.equal(btn('temp').getAttribute('aria-pressed'), 'true');
+  assert.ok(btn('wind').title.includes('mph'));
+  click(btn('wind'));
+  assert.equal(btn('wind').getAttribute('aria-pressed'), 'true');
+  assert.equal(cells()[5].querySelector('.wx-h-v').textContent, '5');
+  assert.equal(cells()[5].querySelector('.wx-h-p').textContent, 'E');
+  assert.equal(cells()[5].querySelector('svg.wx-arrow g').getAttribute('transform'), 'rotate(90 8 8)');
+  assert.equal(el.querySelector('.wx-dh-day').textContent, picked + ' \u00b7 wind, mph', 'still the picked day, with the unit');
+  assert.equal(window.localStorage.getItem('nav.wx.hm.def9'), 'wind');
+  // Without per-day hours (an older payload): the hours as before.
+  const old = doc.createElement('div');
+  doc.body.appendChild(old);
+  window.renderWidget(old, WEATHER, {});
+  assert.equal(old.querySelector('.wx-dh'), null);
+  assert.ok(old.querySelector('.wx-hourly'));
+  assert.equal(old.querySelector('.wx-d-pick'), null);
+});
+
 // --- tile health -----------------------------------------------------------------
 
 test('a down tile fades with a red dot and says why; up shows nothing', async () => {

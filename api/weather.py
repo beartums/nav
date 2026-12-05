@@ -76,7 +76,8 @@ def forecast_params(lat: float, lon: float, units: str) -> dict[str, Any]:
         "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": DAYS, "past_days": PAST_DAYS,
         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
                    "weather_code,wind_speed_10m,is_day",
-        "hourly": "temperature_2m,precipitation_probability,weather_code,is_day",
+        "hourly": "temperature_2m,precipitation_probability,weather_code,is_day,"
+                  "wind_speed_10m,wind_direction_10m",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
                  "precipitation_probability_max,precipitation_sum,sunrise,sunset",
         **UNITS[units],
@@ -103,11 +104,20 @@ def payload(reply: dict[str, Any], name: str, units: str) -> dict[str, Any]:
         vals = block.get(key) or []
         return vals[i] if i < len(vals) else None
 
-    hours = [{"t": times[i], "temp": _num(col(hourly, "temperature_2m", i)),
-              "pop": _num(col(hourly, "precipitation_probability", i)),
-              "is_day": bool(col(hourly, "is_day", i)),
-              **describe(col(hourly, "weather_code", i))}
-             for i in range(start, min(start + HOURS, len(times)))]
+    def hour(i: int) -> dict[str, Any]:
+        return {"t": times[i], "temp": _num(col(hourly, "temperature_2m", i)),
+                "pop": _num(col(hourly, "precipitation_probability", i)),
+                "is_day": bool(col(hourly, "is_day", i)),
+                "wind": _num(col(hourly, "wind_speed_10m", i)),
+                "dir": _num(col(hourly, "wind_direction_10m", i)),
+                **describe(col(hourly, "weather_code", i))}
+
+    hours = [hour(i) for i in range(start, min(start + HOURS, len(times)))]
+    # Every hour of each day shown, midnight to midnight, for the pop-up's
+    # day-by-day hours (the reply already covers all of them).
+    by_date: dict[str, list[dict[str, Any]]] = {}
+    for i, t in enumerate(times):
+        by_date.setdefault(t[:10], []).append(hour(i))
     daily = reply.get("daily") or {}
     days = [{"date": d, "hi": _num(col(daily, "temperature_2m_max", i)),
              "lo": _num(col(daily, "temperature_2m_min", i)),
@@ -121,6 +131,8 @@ def payload(reply: dict[str, Any], name: str, units: str) -> dict[str, Any]:
     today = now[:10]
     past = [x for x in days if today and x["date"] < today]
     days = [x for x in days if not today or x["date"] >= today][:DAYS]
+    for x in days:
+        x["hours"] = by_date.get(x["date"], [])
     return {
         "past": past,
         "place": name,

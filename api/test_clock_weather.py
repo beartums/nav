@@ -51,7 +51,8 @@ REPLY = {
     "hourly": {"time": [f"2026-10-11T{h:02d}:00" for h in range(24)] +
                        [f"2026-10-12T{h:02d}:00" for h in range(24)],
                "temperature_2m": list(range(48)), "precipitation_probability": [50] * 48,
-               "weather_code": [3] * 48, "is_day": [1] * 48},
+               "weather_code": [3] * 48, "is_day": [1] * 48,
+               "wind_speed_10m": [5] * 48, "wind_direction_10m": [270] * 48},
     "daily": {"time": ["2026-10-11", "2026-10-12"], "temperature_2m_max": [14, 15],
               "temperature_2m_min": [8, None], "precipitation_probability_max": [70, 10],
               "weather_code": [61, 0], "sunrise": ["2026-10-11T07:20"] * 2,
@@ -69,6 +70,17 @@ class Weather(unittest.TestCase):
         self.assertEqual(len(p["hourly"]), 24)
         self.assertEqual(p["daily"][1]["lo"], None, "a gap stays a gap")
         self.assertEqual(p["daily"][1]["icon"], "clear")
+
+    def test_wind_and_each_days_hours(self):
+        p = payload(REPLY, "X", "imperial")
+        self.assertEqual(p["units"]["wind"], "mph")
+        self.assertEqual((p["hourly"][0]["wind"], p["hourly"][0]["dir"]), (5, 270))
+        # Every day carries ALL its hours, midnight on -- not from now.
+        today, tomorrow = p["daily"]
+        self.assertEqual(len(today["hours"]), 24)
+        self.assertEqual(today["hours"][0]["t"], "2026-10-11T00:00")
+        self.assertEqual(tomorrow["hours"][23]["t"], "2026-10-12T23:00")
+        self.assertEqual(tomorrow["hours"][0]["temp"], 24)
 
     def test_no_current_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "no current"):

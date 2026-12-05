@@ -298,12 +298,19 @@ The browser does the ticking, so a remote clock only needs to send its zones.
 | `current` | object | **Required.** `{time, temp, feels, humidity, wind, is_day, text, icon}` |
 | `place` | string | |
 | `units` | `{temp, wind}` | Labels, e.g. `{"temp": "°C", "wind": "km/h"}`. |
-| `hourly` | `[{t, temp, pop, is_day, text, icon}]` | From the current hour. `t` is local ISO without an offset. |
-| `daily` | `[{date, hi, lo, pop, sunrise, sunset, text, icon}]` | |
+| `hourly` | `[{t, temp, pop, is_day, text, icon, wind, dir}]` | From the current hour. `t` is local ISO without an offset. `wind` is speed in `units.wind`; `dir` is the bearing it blows FROM, in degrees (0 = north). |
+| `daily` | `[{date, hi, lo, pop, sunrise, sunset, text, icon, hours}]` | `hours` (optional): all of that day's hours, midnight on, shaped like `hourly`. With it, the pop-up's week is clickable: pick a day to see its hours. |
 | `layout` | `"auto"` \| `"reading"` \| `"line"` \| `"hours"` \| `"week"` | `auto` lays out from the widget's real size (one row high: one line; narrow: the reading, sized to fit). The others keep to one thing at any size. |
 
 `icon` is one of `clear`, `partly`, `cloud`, `fog`, `drizzle`, `rain`,
 `snow`, `storm`. `pop` is precipitation chance, 0–100.
+
+The pop-up (the full view) shows one day's hours at a time, scrolling
+sideways: today's start at the current hour, earlier ones dimmed. Click a day
+in the week to see its hours. **Temp** / **Wind** switches the hours between
+temperature with rain chance and wind (an arrow the way it blows, the speed,
+and the compass point it comes from); the choice is remembered per widget in
+this browser.
 
 ---
 
