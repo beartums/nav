@@ -1106,8 +1106,9 @@ var CAL_SHEET = null;
 
 /** A choreboard admin acting as someone else in this widget: 👤 picks who;
  *  "as Toby ✕" while it's on. Choreboard checks it on every call and
- *  records the admin with what they do. */
-function calActAs(d, defId) {
+ *  records the admin with what they do. `asValue` turns a person id into the
+ *  widget's `as` (the week's names its source: weekActAs). */
+function calActAs(d, defId, asValue) {
   var wrap = div('cal-as');
   var stop = function (ev) { ev.stopPropagation(); };
   wrap.addEventListener('mousedown', stop);
@@ -1152,7 +1153,7 @@ function calActAs(d, defId) {
       it.textContent = p.name;
       it.addEventListener('click', function (e2) {
         stop(e2); e2.preventDefault();
-        WIDGET_AS[defId] = p.id;
+        WIDGET_AS[defId] = asValue ? asValue(p.id) : p.id;
         calSheetClose();
         calRefresh(defId);
       });
@@ -1243,11 +1244,13 @@ function calSheetClose() {
   CAL_SHEET_FOR = null;
 }
 
-function calAct(defId, action, params) {
+/** `asId`: who the chore's payload was fetched as (its `acting_as`), so an
+ *  action from the week -- whose `as` is the week's, not the source's -- is
+ *  done as the person the sheet showed. */
+function calAct(defId, action, params, asId) {
   return fetch('api/widgets/' + defId + '/action', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action: action, params: params || {},
-                           as: (typeof WIDGET_AS === 'object' && WIDGET_AS[defId]) || undefined })
+    body: JSON.stringify({ action: action, params: params || {}, as: asId || undefined })
   }).then(function (r) {
     return r.json().catch(function () { return {}; }).then(function (b) {
       if (!r.ok) { throw new Error(b.detail || ('HTTP ' + r.status)); }
@@ -1287,7 +1290,11 @@ function calSheet(anchor, e, defId, d, also) {
   // and a removed element measures as 0,0 -- the sheet flew to the corner.
   var r = anchor.getBoundingClientRect();
   var openFor = CAL_SHEET_FOR;
+  // A second click on the same chore closes its floating sheet, as it folds
+  // the inline one; another chore switches to its own.
+  var again = CAL_SHEET && CAL_SHEET.owner === anchor;
   calSheetClose();
+  if (again) { return; }
   var inPopover = CAL_DAY && CAL_DAY.el && CAL_DAY.el.contains(anchor);
   if (!inPopover && typeof calDayClose === 'function') { calDayClose(); }
   // In a day pop-up: the actions open right under the chore, inside it, and
@@ -1296,6 +1303,7 @@ function calSheet(anchor, e, defId, d, also) {
   CAL_SHEET_FOR = inPopover ? anchor : null;
   if (inPopover) { calDayPin(); }
   var pop = div('w-peek cal-sheet' + (inPopover ? ' cal-sheet-inline' : ''));
+  pop.owner = anchor;
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', (e.name || e.title) + ', ' + (e.who || ''));
   pop.addEventListener('click', function (ev) { ev.stopPropagation(); });
@@ -1323,7 +1331,7 @@ function calSheet(anchor, e, defId, d, also) {
     if (e.group) { params.group = e.group; }
     Object.keys(extra || {}).forEach(function (k) { params[k] = extra[k]; });
     pop.classList.add('busy');
-    return calAct(defId, action, params).then(function (res) {
+    return calAct(defId, action, params, d && d.acting_as ? d.acting_as.id : null).then(function (res) {
       pop.classList.remove('busy');
       if (action !== 'candidates') {
         // Done from a day's pop-up: it comes back with the new state once its
@@ -1725,6 +1733,27 @@ function calSwapPicker(form, run, own, weekStart) {
 document.addEventListener('click', function () { if (CAL_SHEET) { calSheetClose(); } });
 document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && CAL_SHEET) { calSheetClose(); } });
 
+/** The week's 👤: an admin acts as someone in one chore source -- the week's
+ *  `as` is "<source def>:<person>", so its chores carry that person's `can`
+ *  and the sheet acts as them. One control per source that allows it (named
+ *  when there are several), or only the one being acted in. */
+function weekActAs(head, d) {
+  var weekDef = CAL_RENDER && CAL_RENDER.defId;
+  if (!weekDef) { return; }
+  var rows = (d.rows || []).filter(function (r) { return r.def != null && (r.acting_as || r.can_act_as); });
+  var on = rows.filter(function (r) { return r.acting_as; });
+  // Asked as someone but no source is (refused; the week fell back): yourself.
+  if (!on.length && typeof WIDGET_AS === 'object') { delete WIDGET_AS[weekDef]; }
+  (on.length ? on.slice(0, 1) : rows).forEach(function (r) {
+    var c = calActAs(r, weekDef, function (id) { return r.def + ':' + id; });
+    if (rows.length > 1) {
+      var b = c.querySelector('button');
+      if (b) { b.title += ' in ' + r.label; b.setAttribute('aria-label', b.title); }
+    }
+    head.appendChild(c);
+  });
+}
+
 /* --- the combined week (shape `week`, provider combined.week) ----------------
  * Seven narrow columns from the week's first day. Top: weather icon and
  * high/low; then an icon per "mark" source with something that day (Barclays);
@@ -1788,6 +1817,7 @@ function renderWeek(el, d, o) {
 
   var head = div('cal-head');
   if (d.label) { head.appendChild(div('w-label', d.label)); }
+  weekActAs(head, d);
   var nav = div('cal-nav');
   function btn(text, label, n, ok) {
     var b = document.createElement('button');
@@ -1961,6 +1991,7 @@ function weekCards(ctx, code, step, covered, redraw, key) {
   var d = ctx.d, today = ctx.today, start = ctx.start, room = ctx.room;
   var head = div('cal-head');
   if (d.label) { head.appendChild(div('w-label', d.label)); }
+  weekActAs(head, d);
   var nav = div('cal-nav');
   [['‹', 'Previous week', -1], ['›', 'Next week', 1]].forEach(function (x, i) {
     var b = document.createElement('button');
@@ -2151,6 +2182,7 @@ function weekByDay(ctx) {
   var d = ctx.d, today = ctx.today;
   var head = div('cal-head');
   if (d.label) { head.appendChild(div('w-label', d.label)); }
+  weekActAs(head, d);
   ctx.el.appendChild(head);
   var list = div('cal-sdays');
   for (var i = 0; i < 7; i++) {
@@ -2179,6 +2211,7 @@ function weekCompact(ctx, code, step, covered, redraw, key) {
   var d = ctx.d, today = ctx.today, start = ctx.start;
   var head = div('cal-head');
   if (d.label) { head.appendChild(div('w-label', d.label)); }
+  weekActAs(head, d);
   var nav = div('cal-nav');
   [['‹', 'Previous week', -1], ['›', 'Next week', 1]].forEach(function (x, i) {
     var b = document.createElement('button');

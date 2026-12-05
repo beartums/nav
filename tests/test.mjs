@@ -2622,6 +2622,7 @@ test('combined week: a chore in the week opens its actions there, through the wi
   sheet.querySelector('[aria-label="Give to someone"]').click();
   assert.deepEqual([...sheet.querySelectorAll('select option')].map((o) => o.textContent), ['Evan'],
                    'the people come from the source');
+  doc.body.click();
   lines[0].click();
   doc.querySelector('.cal-sheet [aria-label="Mark done"]').click();
   await new Promise((r) => setTimeout(r, 0));
@@ -2630,6 +2631,90 @@ test('combined week: a chore in the week opens its actions there, through the wi
   assert.equal(act[1].params.key, 'k1');
   assert.ok(calls.some(([u]) => u.includes('widgets/12/data')), 'the week redraws too');
   assert.equal(doc.querySelector('.cal-sheet'), null, 'done: the sheet closes');
+});
+
+test('combined week: an admin acts as someone in its chore source; the sheet acts as them through the source', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const calls = [];
+  window.fetch = async (url, opts) => {
+    calls.push([String(url), opts && opts.body ? JSON.parse(opts.body) : null]);
+    return new Response('{"ok":true,"result":{}}', { status: 200 });
+  };
+  const people = [{ id: 1, name: 'Evan' }, { id: 2, name: 'Toby' }];
+  const chore = { date: today, title: 'Dog', initial: 'T', series: 2, who: 'Toby', name: 'Walk the dog', key: 'k1',
+                  person_id: 2, can: ['done'], cannot: {}, def: 9 };
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  const draw = (row, extra = []) => {
+    el.innerHTML = '';
+    window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0,
+      rows: [{ label: 'Chores', def: 9, actions: true, people, events: [chore], ...row }, ...extra] } },
+      { key: 'def12', size: 'L', span: [8, 4] });
+  };
+  // Not an admin there (or the key lacks act_as): no control, and nothing breaks.
+  draw({ can_act_as: false, acting_as: null });
+  assert.equal(el.querySelector('.cal-as'), null);
+  draw({ can_act_as: true, acting_as: null });
+  el.querySelector('.cal-as-pick').click();
+  [...doc.querySelectorAll('.cal-as-menu [role=menuitem]')].find((b) => b.textContent === 'Toby').click();
+  assert.equal(window.WIDGET_AS['12'], '9:2', 'the week remembers which source and who');
+  assert.equal(window.WIDGET_AS['9'], undefined, 'the source widget itself is untouched');
+  assert.ok(calls.some(([u]) => u === 'api/widgets/12/data?as=9%3A2'), 'the week refetched as Toby in source 9');
+  draw({ can_act_as: true, acting_as: { id: 2, name: 'Toby' } });
+  assert.equal(el.querySelector('.cal-as-on').textContent, '👤 as Toby ✕');
+  el.querySelector('.wk-cline.cal-act').click();
+  doc.querySelector('.cal-sheet [aria-label="Mark done"]').click();
+  await new Promise((r) => setTimeout(r, 0));
+  const act = calls.filter(([u]) => u.endsWith('/action')).at(-1);
+  assert.equal(act[0], 'api/widgets/9/action', 'through the source widget');
+  assert.equal(act[1].as, 2, 'as the person the week was fetched as');
+  el.querySelector('.cal-as-on').click();
+  assert.equal(window.WIDGET_AS['12'], undefined, 'stop: back to yourself');
+  // Two sources that allow it: one control each, named; acting in one shows only its chip.
+  draw({ can_act_as: true }, [{ label: 'Garden', def: 10, actions: true, can_act_as: true, people, events: [] }]);
+  assert.deepEqual([...el.querySelectorAll('.cal-as-pick')].map((b) => b.title),
+                   ['Act as someone else in Chores', 'Act as someone else in Garden']);
+  window.WIDGET_AS['12'] = '10:2';
+  draw({ can_act_as: true }, [{ label: 'Garden', def: 10, actions: true, can_act_as: true, people, events: [],
+                                acting_as: { id: 2, name: 'Toby' } }]);
+  assert.equal(el.querySelectorAll('.cal-as > *').length, 1);
+  // Asked as someone but the week came back as yourself (refused): the page forgets it.
+  draw({ can_act_as: true });
+  assert.equal(window.WIDGET_AS['12'], undefined);
+  doc.body.click();
+});
+
+test('a second click on the same chore closes its floating actions, in the week and the choreboard widget', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  window.fetch = async () => new Response('{"ok":true,"result":{}}', { status: 200 });
+  const chore = (key, who, def) => ({ date: today, title: 'Dog', initial: who[0], series: 2, who, name: 'Walk ' + key,
+                                      key, person_id: 2, can: ['done'], cannot: {}, def });
+  const people = [{ id: 1, name: 'Evan' }, { id: 2, name: 'Toby' }];
+  const wk = doc.createElement('div');
+  doc.body.appendChild(wk);
+  window.renderWidget(wk, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0,
+    rows: [{ label: 'Chores', def: 9, actions: true, people, events: [chore('k1', 'Toby', 9), chore('k2', 'Evan', 9)] }] } },
+    { key: 'def12', size: 'L', span: [8, 4] });
+  const cb = doc.createElement('div');
+  doc.body.appendChild(cb);
+  window.renderWidget(cb, { type: 'choreboard.calendar', shape: 'calendar', data: { label: 'C', view: 'week', actions: true,
+    events: [chore('k3', 'Toby')], people } }, { key: 'def6', size: 'XL', span: [12, 8] });
+  for (const [a, b] of [wk.querySelectorAll('.wk-cline.cal-act'), [cb.querySelector('.cal-pchip.cal-act')]]) {
+    a.click();
+    assert.equal(doc.querySelectorAll('.cal-sheet').length, 1, 'opens');
+    a.click();
+    assert.equal(doc.querySelector('.cal-sheet'), null, 'the same chore again: closed');
+    a.click();
+    assert.ok(doc.querySelector('.cal-sheet'), 'and opens again');
+    if (b) {
+      b.click();
+      assert.equal(doc.querySelectorAll('.cal-sheet').length, 1);
+      assert.match(doc.querySelector('.cal-sheet-h').textContent, /Walk k2/, 'another chore switches to its own');
+    }
+    doc.body.click();
+  }
 });
 
 test('combined week: a chore in the day pop-up acts inside it, and the pop-up comes back with the new state', async () => {
