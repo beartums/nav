@@ -126,6 +126,7 @@ class Provider:
     # the provider passes both identities and the UPSTREAM decides whether
     # the real viewer may (choreboard: only its admins), and records both.
     acts_as: bool = False
+    as_hint = "as must be a person id"
     # Only admins may create, preview or edit this type (the remote widget:
     # its URL is fetched from inside the cluster, so letting anyone set it is
     # a server-side request forgery). Viewing a placed one is the usual gate.
@@ -134,6 +135,11 @@ class Provider:
     # Ready-made definitions the designer offers: [{title, config}], each
     # config valid against config_schema (checked at registration).
     presets: list[dict[str, Any]] = []
+
+    @classmethod
+    def parse_as(cls, raw: Any) -> Any:
+        """`as` from the page, as fetch()/act() take it (ValueError if bad)."""
+        return int(raw)
 
     @classmethod
     def shape_for(cls, config: dict[str, Any]) -> str:
@@ -391,7 +397,7 @@ CACHE = Cache()
 
 
 async def run(cls: type[Provider], config: dict[str, Any], who: str,
-              cache: Cache = CACHE, as_: int | None = None) -> dict[str, Any]:
+              cache: Cache = CACHE, as_: Any = None) -> dict[str, Any]:
     """Fetch through the cache. Never raises for a provider failure: a broken
     widget is an error payload for its own tile, never a failed page."""
     ttl = cls.ttl_for(config)

@@ -62,9 +62,12 @@ def day_url(inbox_url: str | None) -> str | None:
 
 def actions_of(payload: dict[str, Any] | None) -> dict[str, Any]:
     """What the page needs to act on a source's events from the week: whether
-    the viewer may (choreboard's `actions`), and the people a give or swap
-    names. Empty for sources without actions."""
+    the viewer may (choreboard's `actions`), the people a give or swap names,
+    and whether they may act as someone else there (`can_act_as`) or are
+    (`acting_as`: the week's `as` named this source). Empty for sources
+    without actions."""
     data = (payload or {}).get("data") or {}
     if not data.get("actions"):
         return {}
-    return {"actions": True, "people": data.get("people") or []}
+    return {"actions": True, "people": data.get("people") or [],
+            "can_act_as": bool(data.get("can_act_as")), "acting_as": data.get("acting_as") or None}

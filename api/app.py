@@ -1837,17 +1837,18 @@ async def stored_def(def_id: int, who: str | None = None) -> dict[str, Any]:
     return r
 
 
-def acting_as(cls: Any, raw: Any) -> int | None:
+def acting_as(cls: Any, raw: Any) -> Any:
     """`as` on a widget's data or action: an upstream person id, for a
-    provider whose upstream checks the viewer may act as them (acts_as)."""
+    provider whose upstream checks the viewer may act as them (acts_as);
+    the combined week's is `<source def>:<person id>` (cls.parse_as)."""
     if raw in (None, ""):
         return None
     if not cls.acts_as:
         raise HTTPException(400, f"{cls.type} can't act as someone else")
     try:
-        return int(raw)
+        return cls.parse_as(raw)
     except (TypeError, ValueError):
-        raise HTTPException(400, "as must be a person id") from None
+        raise HTTPException(400, cls.as_hint) from None
 
 
 @app.get("/api/widgets/{def_id}/data")

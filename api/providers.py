@@ -1142,15 +1142,27 @@ class CombinedWeek(Provider):
                         "choices": ["most detail", *WEEK_LAYOUTS]},
     }
 
+    # An admin acting as someone in ONE source (`as=<source def>:<person>`):
+    # that source's own fetch does it, and its upstream checks it.
+    acts_as = True
+    as_hint = "as must be <source widget id>:<person id>"
+
+    @classmethod
+    def parse_as(cls, raw: Any) -> tuple[int, int]:
+        src, _, person = str(raw).partition(":")
+        return int(src), int(person)
+
     @classmethod
     def per_user_for(cls, config: dict[str, Any]) -> bool:
         return True             # which sources you may see, and your chores, are yours
 
-    async def fetch(self, config: dict[str, Any], who: str) -> dict[str, Any]:
+    async def fetch(self, config: dict[str, Any], who: str,
+                    as_: tuple[int, int] | None = None) -> dict[str, Any]:
         if widgets.SOURCES is None:
             raise ValueError("combined widgets need nav-api's database")
         names = lambda s: [x.strip() for x in (s or "").split(",") if x.strip()]
         APP_OF: dict[str, str | None] = {}       # source widget -> its app, for the row's icon
+        as_failed: list[str] = []
 
         async def load(ref: str) -> tuple[dict[str, Any] | None, int, str]:
             src = await widgets.SOURCES(ref, who)
@@ -1158,13 +1170,20 @@ class CombinedWeek(Provider):
                 return None, 0, ref
             cls, cfg, def_id = src
             APP_OF[ref] = cls.app if isinstance(cls.app, str) and cls.app != EVERYONE else None
+            if as_ and as_[0] == def_id and cls.acts_as:
+                p = await widgets.run(cls, cfg, who, as_=as_[1])
+                if not p.get("error"):
+                    return p, def_id, ref
+                # Not allowed (not an admin there, or its key can't act as):
+                # the source as yourself, and the week says why.
+                as_failed.append(f"{ref}: acting as failed: {p['error']}")
             return await widgets.run(cls, cfg, who), def_id, ref
 
         wx_ref = config["weather"].strip()
         jobs = ([load(wx_ref)] if wx_ref else []) + [load(r) for r in names(config["marks"])] \
             + [load(r) for r in names(config["rows"])]
         got = await asyncio.gather(*jobs)
-        warnings = [w for p, _, ref in got if (w := week.problem(ref, p))]
+        warnings = [w for p, _, ref in got if (w := week.problem(ref, p))] + as_failed
         wx = got[0] if wx_ref else None
         marks = got[1 if wx_ref else 0:][:len(names(config["marks"]))]
         rows = got[(1 if wx_ref else 0) + len(marks):]
