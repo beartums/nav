@@ -3420,7 +3420,59 @@ test('hovering opens the full view after a pause, and leaving closes it', async 
   assert.ok(peek);
   assert.match(peek.querySelector('.w-value').textContent, /Warning$/, 'the word is back in full view');
   cell.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  await new Promise((r) => window.setTimeout(r, 250));
   assert.equal(doc.querySelector('.w-peek'), null);
+});
+
+test('the pop-up stays open while the pointer crosses to it, and closes once it leaves both', async () => {
+  const actDefs = { defs: [...SAVED.defs, { id: 3, type: 'arm.status', title: 'CD ripper', shape: 'activity', missing: false, config: {} }],
+                    placements: [{ id: 20, def_id: 3, category: 'Media', ord: 0, size: 'XS' }] };
+  const { window, doc } = await boot(APPS, null, (u) =>
+    u === 'api/widgets' ? actDefs : u.startsWith('api/widgets/3/data') ? ACT : widgetRoutes(u));
+  await settle(window, () => doc.querySelector('[data-placement="20"] .w-act-dot'), 'activity');
+  const cell = doc.querySelector('[data-placement="20"]');
+  const wait = (ms) => new Promise((r) => window.setTimeout(r, ms));
+  cell.dispatchEvent(new window.MouseEvent('mouseenter'));
+  await wait(350);
+  const peek = doc.querySelector('.w-peek');
+  assert.ok(peek.querySelector('a.w-act-link'), 'the link is in the pop-up');
+  // Out of the cell into the gap, then into the pop-up: it stays.
+  cell.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  await wait(100);
+  peek.dispatchEvent(new window.MouseEvent('mouseenter'));
+  await wait(250);
+  assert.ok(peek.isConnected, 'still open over the pop-up');
+  // Clicking its link blurs the cell with nowhere to go (Safari): still open.
+  cell.dispatchEvent(new window.FocusEvent('blur', { relatedTarget: null }));
+  assert.ok(peek.isConnected, 'a blur while the pointer is on it does not close it');
+  // Back to the cell and out again the other way: it closes after the pause.
+  peek.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: cell }));
+  cell.dispatchEvent(new window.MouseEvent('mouseenter'));
+  await wait(250);
+  assert.ok(peek.isConnected, 'back on the cell');
+  cell.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  assert.ok(peek.isConnected, 'not at once');
+  await wait(250);
+  assert.equal(doc.querySelector('.w-peek'), null, 'closed once it left both');
+  // Touch: a tap opens it at once; a tap elsewhere closes it; a tap in it does not.
+  cell.dispatchEvent(new window.PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }));
+  const tapped = doc.querySelector('.w-peek');
+  assert.ok(tapped, 'a tap opens it');
+  tapped.querySelector('a.w-act-link').dispatchEvent(new window.PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+  assert.ok(tapped.isConnected, 'tapping its link keeps it');
+  doc.body.dispatchEvent(new window.PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+  assert.equal(doc.querySelector('.w-peek'), null, 'a tap outside closes it');
+  // Keyboard: Tab from the cell lands on the link, and it stays open.
+  cell.focus();
+  const kp = doc.querySelector('.w-peek');
+  const tab = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  cell.dispatchEvent(tab);
+  assert.ok(tab.defaultPrevented);
+  assert.equal(doc.activeElement, kp.querySelector('a.w-act-link'));
+  assert.ok(kp.isConnected, 'focus in the link keeps it open');
+  kp.querySelector('a.w-act-link').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(doc.querySelector('.w-peek'), null);
+  assert.equal(doc.activeElement, cell, 'Escape hands focus back to the cell');
 });
 
 test('full-size widgets have no hover panel', async () => {
@@ -3521,6 +3573,7 @@ test('hovering a library widget peeks at it, fetching it if it is placed nowhere
   await settle(window, () => doc.querySelector('.w-peek .w-legend'), 'peek');
   assert.equal(seen.filter((r) => r.url.startsWith('api/widgets/7/data')).length, 1);
   loose.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  await new Promise((r) => window.setTimeout(r, 250));
   assert.equal(doc.querySelector('.w-peek'), null);
   // Leaving before it arrives must not leave a panel behind.
   const nas = [...doc.querySelectorAll('#widget-lib li')].find((li) => li.querySelector('.wl-name').textContent === 'NAS used');
