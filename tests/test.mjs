@@ -2594,7 +2594,7 @@ test('combined week: weather, a mark, rows of dots and initials; the day popover
   assert.equal(el.querySelector('.wk-card .wk-n').textContent, String(window.calParse(window.calAdd(sunday, 7)).getDate()));
 });
 
-test('combined week: a chore acts through the widget it came from, inside a pinned day pop-up', async () => {
+test('combined week: a chore in the week opens its actions there, through the widget it came from', async () => {
   const { window, doc } = await boot();
   const today = window.calDay(new window.Date());
   const calls = [];
@@ -2611,34 +2611,97 @@ test('combined week: a chore acts through the widget it came from, inside a pinn
            { label: 'Theirs', def: 10, events: [{ ...chore, key: 'k2', def: 10, initial: 'E' }] }] } },
     { key: 'def12', size: 'L', span: [8, 4] });
   const lines = [...el.querySelectorAll('.wk-cline')];
-  assert.ok(lines[0].classList.contains('cal-act-hint'), 'a chore line says it can be clicked');
+  assert.ok(lines[0].classList.contains('cal-act'), 'a chore line is a button');
   assert.match(lines[0].title, /click for actions/);
-  assert.ok(!lines[1].classList.contains('cal-act-hint'), 'a source without actions: no hint');
-  // Clicking the line opens its day PINNED, with that chore's actions open inside it.
+  assert.ok(!lines[1].classList.contains('cal-act'), 'a source without actions: not a button');
+  // Clicking the line opens the same sheet as the choreboard widget, at the line; no day pop-up.
   lines[0].click();
-  const pop = doc.querySelector('.cal-day-pop');
-  assert.ok(pop && pop.classList.contains('cal-pinned'), 'pinned');
-  const sheet = pop.querySelector('.cal-sheet.cal-sheet-inline');
-  assert.ok(sheet, 'the actions are inside the pop-up');
-  assert.equal(sheet.previousElementSibling.dataset.key, 'k1', 'under their chore');
-  // Leaving it does not close it.
-  pop.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
-  assert.ok(doc.querySelector('.cal-day-pop'), 'a pinned pop-up stays when the pointer leaves');
+  const sheet = doc.querySelector('.cal-sheet');
+  assert.ok(sheet && !sheet.classList.contains('cal-sheet-inline'), 'the sheet, floating at the chore');
+  assert.equal(doc.querySelector('.cal-day-pop'), null, 'the day pop-up does not open over it');
   sheet.querySelector('[aria-label="Give to someone"]').click();
   assert.deepEqual([...sheet.querySelectorAll('select option')].map((o) => o.textContent), ['Evan'],
                    'the people come from the source');
-  // The chip again folds the actions away; once more opens them.
-  const chip = pop.querySelector('.cal-pchip.cal-act');
-  chip.click();
-  assert.equal(pop.querySelector('.cal-sheet'), null, 'folded');
-  chip.click();
-  pop.querySelector('.cal-sheet [aria-label="Mark done"]').click();
+  lines[0].click();
+  doc.querySelector('.cal-sheet [aria-label="Mark done"]').click();
   await new Promise((r) => setTimeout(r, 0));
   const act = calls.find(([u]) => u.endsWith('/action'));
   assert.equal(act[0], 'api/widgets/9/action', 'through the source widget, not the week');
   assert.equal(act[1].params.key, 'k1');
   assert.ok(calls.some(([u]) => u.includes('widgets/12/data')), 'the week redraws too');
-  assert.equal(doc.querySelector('.cal-day-pop'), null, 'done: the pop-up closes');
+  assert.equal(doc.querySelector('.cal-sheet'), null, 'done: the sheet closes');
+});
+
+test('combined week: a chore in the day pop-up acts inside it, and the pop-up comes back with the new state', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const calls = [];
+  window.fetch = async (url, opts) => {
+    calls.push([String(url), opts && opts.body ? JSON.parse(opts.body) : null]);
+    return new Response('{"ok":true,"result":{}}', { status: 200 });
+  };
+  const chore = { date: today, title: 'Dog', initial: 'T', series: 2, who: 'Toby', name: 'Walk the dog', key: 'k1',
+                  person_id: 2, can: ['done'], cannot: {}, def: 9 };
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  const draw = (c) => window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0,
+    rows: [{ label: 'Chores', def: 9, actions: true, people: [], events: [c] }] } },
+    { key: 'def12', size: 'L', span: [8, 4] });
+  draw(chore);
+  // Clicking the day (not a chore) opens it pinned.
+  el.querySelector('.wk-card.cal-today .wk-card-h').click();
+  let pop = doc.querySelector('.cal-day-pop');
+  assert.ok(pop && pop.classList.contains('cal-pinned'), 'pinned');
+  const chip = pop.querySelector('.cal-pchip.cal-act');
+  chip.click();
+  const sheet = pop.querySelector('.cal-sheet.cal-sheet-inline');
+  assert.ok(sheet, 'the actions are inside the pop-up');
+  assert.equal(sheet.previousElementSibling.dataset.key, 'k1', 'under their chore');
+  pop.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  await new Promise((r) => setTimeout(r, 350));
+  assert.ok(doc.querySelector('.cal-day-pop'), 'a pinned pop-up stays when the pointer leaves');
+  chip.click();
+  assert.equal(pop.querySelector('.cal-sheet'), null, 'the chip again folds them away');
+  chip.click();
+  pop.querySelector('.cal-sheet [aria-label="Mark done"]').click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.find(([u]) => u.endsWith('/action'))[0], 'api/widgets/9/action');
+  // The page redraws the week from its new data: the day's pop-up is back, pinned, with the chore done.
+  el.innerHTML = '';
+  draw({ ...chore, done: true, can: ['undo'] });
+  await new Promise((r) => setTimeout(r, 0));
+  pop = doc.querySelector('.cal-day-pop');
+  assert.ok(pop && pop.classList.contains('cal-pinned'), 'back, pinned');
+  assert.ok(pop.querySelector('.cal-pchip.cal-done'), 'showing it done');
+  // Only once: the next redraw leaves it alone.
+  doc.body.click();
+  el.innerHTML = '';
+  draw(chore);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.querySelector('.cal-day-pop'), null);
+});
+
+test('combined week: a hover pop-up opens beside its day and waits for the pointer to cross to it', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0,
+    rows: [{ label: 'Chores', def: 9, actions: true, people: [], events: [{ date: today, title: 'Dog', initial: 'T', series: 2,
+      who: 'Toby', name: 'Walk the dog', key: 'k1', person_id: 2, can: ['done'], cannot: {}, def: 9 }] }] } },
+    { key: 'def12', size: 'L', span: [8, 4] });
+  const card = el.querySelector('.wk-card.cal-today');
+  assert.equal(card.dataset.peek, 'beside');
+  card.dispatchEvent(new window.Event('focus'));
+  const pop = doc.querySelector('.cal-day-pop');
+  card.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  assert.ok(doc.querySelector('.cal-day-pop'), 'still there while the pointer crosses the gap');
+  pop.dispatchEvent(new window.MouseEvent('mouseenter'));
+  await new Promise((r) => setTimeout(r, 350));
+  assert.ok(doc.querySelector('.cal-day-pop'), 'the pointer reached it: it stays');
+  pop.dispatchEvent(new window.MouseEvent('mouseleave', { relatedTarget: doc.body }));
+  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(doc.querySelector('.cal-day-pop'), null, 'left both: it closes');
 });
 
 test('a day pop-up opened by hover pins when a chore in it is clicked; a click outside closes it', async () => {

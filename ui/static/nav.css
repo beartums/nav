@@ -1007,9 +1007,10 @@ ul.wx-days li.wx-d-pick:focus-visible { outline:2px solid var(--accent); outline
 /* The actions inside a day pop-up, under their chore. */
 .w-peek.cal-sheet.cal-sheet-inline { position:static; width:auto; max-width:none; box-shadow:none; z-index:auto;
     margin:2px 0 6px; padding:8px 10px; border-color:var(--cal-c, var(--line)); }
-/* A chore line in a card: clicking it opens its day with its actions. */
-.wk-cline.cal-act-hint { cursor:pointer; }
-.wk-cline.cal-act-hint:hover { outline:1px solid var(--cal-c); }
+/* A chore in the week itself (a line or an initial): click for its actions. */
+.wk-cline.cal-act, .wk-init.cal-act { cursor:pointer; }
+.wk-cline.cal-act:hover, .wk-cline.cal-act:focus-visible,
+.wk-init.cal-act:hover, .wk-init.cal-act:focus-visible { outline:1px solid var(--cal-c); outline-offset:1px; }
 .cal-day-pop.cal-pinned { box-shadow:0 6px 24px rgba(0,0,0,.28); }
 .cal-sheet-h { font-weight:600; }
 .cal-sheet-acts { display:flex; flex-wrap:wrap; gap:6px; }
