@@ -37,7 +37,7 @@ class Actions(unittest.TestCase):
     def test_a_source_with_actions_passes_them_and_its_people(self):
         p = {"data": {"actions": True, "people": [{"id": 1, "name": "Ann"}]}}
         self.assertEqual(week.actions_of(p), {"actions": True, "people": [{"id": 1, "name": "Ann"}],
-                                              "can_act_as": False, "acting_as": None})
+                                              "can_act_as": False, "acting_as": None, "me_avatar": None})
 
     def test_passes_whether_the_viewer_may_act_as_and_as_whom(self):
         p = {"data": {"actions": True, "people": [], "can_act_as": True, "acting_as": {"id": 2, "name": "Toby"}}}
