@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Any
+from urllib.parse import quote
 
 BACK, AHEAD = 35, 70          # days the widget can page back and forward
 SERIES = 8
@@ -64,6 +65,22 @@ def initials(people: list[dict[str, Any]]) -> dict[int, str]:
     return out
 
 
+def avatar(person: dict[str, Any], public: str = "") -> str | None:
+    """Where the page gets a person's avatar: choreboard's own `avatar_url` when
+    it sends one (absolute, or a path on choreboard's public address), else
+    nav's /u/<email>/avatar (relative: the page's own origin), else None -- the
+    page then keeps its colour dot or initial."""
+    url = str(person.get("avatar_url") or "").strip()
+    if url.startswith(("https://", "http://")):
+        return url
+    if url.startswith("/") and not url.startswith("//") and public:
+        return public.rstrip("/") + url
+    email = str(person.get("email") or "").strip().lower()
+    if "@" in email:
+        return "u/" + quote(email, safe="@") + "/avatar"
+    return None
+
+
 def _clock(hhmm: str | None) -> str:
     if not hhmm:
         return ""
@@ -83,8 +100,10 @@ def _window(available: str | None, due: str | None) -> str:
 
 
 def events(entries: list[dict[str, Any]], people: list[dict[str, Any]], chores: list[dict[str, Any]],
-           mine: int | None = None, include_skipped: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(events, legend). `mine` narrows to one person's chores."""
+           mine: int | None = None, include_skipped: bool = True,
+           public: str = "") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(events, legend). `mine` narrows to one person's chores. A legend entry
+    carries the person's `avatar` (avatar()) when there is one."""
     pids = sorted(p["id"] for p in people if isinstance(p.get("id"), int))
     series = {pid: i % SERIES + 1 for i, pid in enumerate(pids)}
     letter = initials(people)
@@ -153,5 +172,7 @@ def events(entries: list[dict[str, Any]], people: list[dict[str, Any]], chores: 
         out.append(ev)
         seen.add(shown)
     out.sort(key=lambda x: (x["date"], x["title"]))
-    legend = [{"label": name[pid], "series": series[pid], "id": pid} for pid in pids if pid in seen]
+    pic = {p["id"]: avatar(p, public) for p in people if isinstance(p.get("id"), int)}
+    legend = [{"label": name[pid], "series": series[pid], "id": pid} | ({"avatar": pic[pid]} if pic.get(pid) else {})
+              for pid in pids if pid in seen]
     return out, legend

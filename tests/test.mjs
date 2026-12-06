@@ -5162,8 +5162,11 @@ test('access: every view filters people and columns, pivots (remembered per view
   await enterAdmin(window, doc);
   doc.getElementById('admin-tab-access').click();
   await settle(window, () => doc.querySelector('.acc-scroll .acc-table'), 'groups table');
-  const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => r.firstChild.firstChild.textContent);
-  const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => t.firstChild ? t.firstChild.textContent : '');
+  const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => [...r.firstChild.childNodes].find((n) => n.nodeType === 3).textContent);
+  const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => {
+    const c = t.firstChild && t.firstChild.classList && t.firstChild.classList.contains('av') ? t.firstChild.nextSibling : t.firstChild;
+    return c ? c.textContent : '';
+  });
   assert.deepEqual(rows(), ['Bear', 'Liz']);
 
   const people = doc.getElementById('acc-filter-people');
@@ -5203,8 +5206,11 @@ test('access: headings hide, drag to reorder and resize; Layout shows hidden one
   await enterAdmin(window, doc);
   doc.getElementById('admin-tab-access').click();
   await settle(window, () => doc.querySelector('.acc-scroll .acc-table'), 'groups table');
-  const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => r.firstChild.firstChild.textContent);
-  const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => t.firstChild ? t.firstChild.textContent : '');
+  const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => [...r.firstChild.childNodes].find((n) => n.nodeType === 3).textContent);
+  const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => {
+    const c = t.firstChild && t.firstChild.classList && t.firstChild.classList.contains('av') ? t.firstChild.nextSibling : t.firstChild;
+    return c ? c.textContent : '';
+  });
   const head = (id) => doc.querySelector('.acc-scroll [data-lay="' + id + '"]');
   const fire = (el, type, init) => el.dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, ...(init || {}) }));
   assert.deepEqual(heads(), ['Person', 'family', 'staff-media', 'Apps']);
@@ -6371,4 +6377,106 @@ test('profile: Remove is a pressed button until Save', async () => {
   await settle(window, () => /removed/.test(dlg.querySelector('.prof-note').textContent), 'removed');
   assert.equal(seen.find((r) => r.url === 'api/me/avatar').method, 'DELETE');
   assert.match(dlg.querySelector('.prof-ind').title, /initials/);
+});
+
+// --- people's avatars (core.js personAvatar; api/profiles.py /u/<name>/avatar) -------
+
+test('avatar helper: lazy, round, sized, alt, and a failed picture leaves its box and fallback', async () => {
+  const { window, doc } = await boot();
+  assert.equal(window.avatarPath('ada'), 'u/ada/avatar');
+  assert.equal(window.avatarPath('Ada@Example.com'), 'u/Ada@Example.com/avatar', 'the @ kept readable');
+  assert.equal(window.avatarPath('a/b c'), 'u/a%2Fb%20c/avatar');
+  const dot = doc.createElement('i');
+  const box = window.personAvatar('u/ada/avatar', 'Ada', 24, dot);
+  doc.body.appendChild(box);
+  const img = box.querySelector('img');
+  assert.equal(box.className, 'av');
+  assert.equal(box.style.width, '24px');
+  assert.equal(box.style.height, '24px');
+  assert.equal(img.getAttribute('loading'), 'lazy');
+  assert.equal(img.getAttribute('src'), 'u/ada/avatar');
+  assert.equal(img.alt, 'Ada');
+  assert.equal(img.width, 24);
+  assert.equal(window.getComputedStyle(box).borderRadius, '50%');
+  img.dispatchEvent(new window.Event('error'));
+  assert.equal(box.querySelector('img'), null, 'the picture goes');
+  assert.equal(box.firstChild, dot, 'the old marker shows');
+  assert.equal(box.style.width, '24px', 'and the box keeps its size: nothing moves');
+  assert.ok(box.classList.contains('av-none'));
+  const none = window.personAvatar(null, 'X', 16);
+  assert.equal(none.querySelector('img'), null, 'no address: an empty disc of the same size');
+  assert.equal(none.style.width, '16px');
+});
+
+test('header: your avatar and email, and clicking it opens My profile', async () => {
+  const { window, doc } = await boot(APPS, null, (u) => (u === 'api/me/profile' ? PROFILE : null));
+  await settle(window, () => doc.getElementById('who-btn'), 'the header');
+  const b = doc.getElementById('who-btn');
+  assert.equal(b.textContent, 'evan@example.com');
+  assert.equal(b.querySelector('.av img').getAttribute('src'), 'u/evan@example.com/avatar');
+  assert.equal(b.querySelector('.av img').alt, '', 'decoration: the email beside it says who');
+  b.click();
+  await settle(window, () => doc.getElementById('profile-dlg'), 'My profile');
+});
+
+test('access: App accounts rows start with the person\'s avatar', async () => {
+  const APPV = {
+    apps: [{ key: 'jellyfin', label: 'Jellyfin', apps: ['jellyfin'], provision: 'manual', signin: 'own', error: null, count: 0, create: null }],
+    people: [{ pk: 9, name: 'Liz', email: 'liz@x', username: 'liz', cells: {} },
+             { pk: 10, name: 'Nobody', email: 'no@x', username: '', cells: {} }],
+    orphans: {}
+  };
+  const { window, doc } = await boot(APPS, null, (u) =>
+    u === 'api/admin/access' ? { enabled: false } : u.startsWith('api/admin/access/apps') ? APPV : null);
+  await enterAdmin(window, doc);
+  doc.getElementById('admin-tab-access').click();
+  await settle(window, () => doc.querySelector('.acc-switch [data-view="apps"]'), 'switch');
+  doc.querySelector('.acc-switch [data-view="apps"]').click();
+  await settle(window, () => doc.querySelector('.acc-who .av'), 'rows');
+  const srcs = [...doc.querySelectorAll('.acc-who .av img')].map((i) => i.getAttribute('src'));
+  assert.deepEqual(srcs, ['u/liz/avatar', 'u/no@x/avatar'], 'by username, else email');
+  const who = doc.querySelector('.acc-who');
+  assert.equal(who.firstChild.className, 'av', 'before the name');
+  assert.match(who.textContent, /^Liz/);
+});
+
+test('choreboard: the legend and act-as menu show avatars where the payload has them', async () => {
+  const { window, doc } = await boot();
+  const day = window.calDay(new window.Date());
+  const ev = (who_id, who) => ({ date: day, title: who, initial: who[0], series: who_id, who, name: 'Dog', key: 'k' + who_id,
+                                  person_id: who_id, who_id, can: [], cannot: {} });
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  window.renderWidget(el, { type: 'choreboard.calendar', shape: 'calendar', data: { label: 'C', view: 'week', actions: true,
+    can_act_as: true, events: [ev(1, 'Evan'), ev(2, 'Toby')],
+    legend: [{ label: 'Evan', series: 1, id: 1, avatar: 'u/evan@x/avatar' }, { label: 'Toby', series: 2, id: 2 }],
+    people: [{ id: 1, name: 'Evan', avatar: 'u/evan@x/avatar' }, { id: 2, name: 'Toby' }] } },
+    { key: 'def7', size: 'XL', span: [12, 8] });
+  const [evan, toby] = el.querySelectorAll('.cal-legend .cal-who');
+  assert.equal(evan.querySelector('.av img').getAttribute('src'), 'u/evan@x/avatar');
+  assert.ok(evan.querySelector('.av > i'), 'his colour inside, should the picture fail');
+  assert.equal(evan.textContent, 'Evan');
+  assert.equal(toby.querySelector('.av'), null, 'no avatar: the colour dot as before');
+  assert.ok(toby.querySelector(':scope > i'));
+  el.querySelector('.cal-as-pick').click();
+  const items = [...doc.querySelectorAll('.cal-as-menu [role=menuitem]')];
+  assert.equal(items[0].querySelector('.av img').getAttribute('src'), 'u/evan@x/avatar');
+  assert.equal(items[0].textContent, 'Evan');
+  assert.equal(items[1].querySelector('.av'), null);
+  doc.body.click();
+});
+
+test('profile: an indicator per app says where the picture went, the words in its hover', async () => {
+  const at = '2026-12-06T12:03:00+00:00';
+  const { dlg } = await openProfile({ ...PROFILE, pushes: [
+    { app: 'jellyfin', label: 'Jellyfin', state: 'updated', detail: 'picture set', at },
+    { app: 'memos', label: 'Memos', state: 'no-account', detail: 'no Memos account', at },
+    { app: 'music-assistant', label: 'Music Assistant', state: 'failed', detail: 'the token was refused', at }] });
+  const inds = [...dlg.querySelectorAll('.prof-push')];
+  assert.deepEqual(inds.map((i) => i.dataset.app), ['jellyfin', 'memos', 'music-assistant']);
+  assert.match(inds[0].title, /^Jellyfin: updated .+ \u2014 picture set$/);
+  assert.equal(inds[1].title, 'Memos: no account');
+  assert.ok(inds[2].classList.contains('acc-ind-missing'));
+  assert.match(inds[2].title, /failed .* the token was refused$/);
+  assert.equal(inds[0].getAttribute('aria-label'), inds[0].title);
 });

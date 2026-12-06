@@ -219,7 +219,7 @@ function accessPage(h) {
   function personHead(p, tag) {
     var el = document.createElement(tag || 'td');
     el.className = 'acc-who';
-    el.textContent = p.name;
+    whoName(el, p);
     var todo = canMake(p);
     if (todo.length) {
       var mk = document.createElement('button');
@@ -682,7 +682,7 @@ function accessPage(h) {
       }
       return th;
     }
-    function nameHead(p, tag) { var w = document.createElement(tag); w.className = 'acc-who'; w.textContent = p.name; return w; }
+    function nameHead(p, tag) { var w = document.createElement(tag); w.className = 'acc-who'; whoName(w, p); return w; }
     var slot = div('acc-slot');
     function adminsTable() {
       return gridTable({ people: apps.people, cols: list, corner: 'App', cls: 'acc-apps-table acc-admins-table',
@@ -818,7 +818,7 @@ function accessPage(h) {
     function nameHead(p, tag) {
       var w = document.createElement(tag);
       w.className = 'acc-who';
-      w.textContent = p.name;
+      whoName(w, p);
       var inds = document.createElement('div');
       inds.className = 'mus-apps-row';
       p.apps.forEach(function (a) { inds.appendChild(musicAppInd(a)); });
@@ -945,7 +945,7 @@ function accessPage(h) {
     function userHead(u, tag) {
       var who = document.createElement(tag);
       who.className = 'acc-who';
-      who.textContent = u.name;
+      whoName(who, u);
       who.appendChild(div('note', u.email || u.username || ''));
       return who;
     }
@@ -1675,4 +1675,11 @@ function jellyfinOnlyDialog(done) {
       });
   });
   setTimeout(function () { user.focus(); }, 0);
+}
+
+/** A person's name in a list, after their avatar (core.js personAvatar). The
+ *  avatar is decoration beside the name: alt is empty, the name says who. */
+function whoName(el, p) {
+  el.appendChild(personAvatar(avatarPath(p.username || p.email || p.name), '', 18));
+  el.appendChild(document.createTextNode(p.name || ''));
 }

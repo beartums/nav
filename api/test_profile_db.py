@@ -20,8 +20,8 @@ import app as nav  # noqa: E402
 import images  # noqa: E402
 import profiles  # noqa: E402
 
-USERS = [{"username": "ada", "name": "Ada Lovelace", "email": "ada@x", "is_active": True},
-         {"username": "bob", "name": "Bob", "email": "bob@x", "is_active": True}]
+USERS = [{"pk": 1, "username": "ada", "name": "Ada Lovelace", "email": "ada@x", "is_active": True},
+         {"pk": 2, "username": "bob", "name": "Bob", "email": "bob@x", "is_active": True}]
 
 
 def png(n: int) -> bytes:
@@ -39,19 +39,24 @@ class Avatars(unittest.TestCase):
 
         async def users():
             return USERS
-        cls.saved = nav.DIRECTORY
+        cls.saved = (nav.DIRECTORY, nav._read_app)
         nav.DIRECTORY = profiles.Directory(users)
+
+        async def no_app(ad, url, key):        # Save's push finds no app here
+            return {"accounts": [], "error": "not in this test"}
+        nav._read_app = no_app
         cls.ctx = TestClient(nav.app)
         cls.c = cls.ctx.__enter__()          # runs the lifespan: schema
 
     @classmethod
     def tearDownClass(cls):
         cls.ctx.__exit__(None, None, None)
-        nav.DIRECTORY = cls.saved
+        nav.DIRECTORY, nav._read_app = cls.saved
 
     def setUp(self):
         with psycopg.connect(DSN, autocommit=True) as c:
-            c.execute("DELETE FROM user_profiles; DELETE FROM image_uploads; DELETE FROM images;")
+            c.execute("DELETE FROM user_profiles; DELETE FROM image_uploads; DELETE FROM images; "
+                      "DELETE FROM avatar_pushes;")
 
     def put(self, data, h=ADA):
         return self.c.put("/api/me/avatar", content=data, headers={**h, "Content-Type": "image/png"})
@@ -61,7 +66,7 @@ class Avatars(unittest.TestCase):
         self.assertEqual(p.status_code, 200, p.text)
         self.assertEqual(p.json(), {"email": "ada@x", "username": "ada", "name": "Ada Lovelace", "authentik": True,
                                     "avatar_path": "u/ada/avatar", "has_avatar": False,
-                                    "avatar_url": "https://nav.example.com/u/ada/avatar"})
+                                    "avatar_url": "https://nav.example.com/u/ada/avatar", "pushes": []})
         self.assertEqual(self.c.get("/u/ada/avatar").headers["content-type"], "image/svg+xml")
         r = self.put(png(1))
         self.assertEqual(r.status_code, 200, r.text)
@@ -76,6 +81,91 @@ class Avatars(unittest.TestCase):
         r = self.c.delete("/api/me/avatar", headers=ADA)
         self.assertFalse(r.json()["has_avatar"])
         self.assertEqual(self.c.get("/u/ada/avatar").headers["content-type"], "image/svg+xml")
+
+    def test_pushes_to_apps_and_clears_only_ours(self):
+        import appaccounts as aa
+        import avatars as av
+        accounts = {"jellyfin": [aa.account(login="ada", id="j1"), aa.account(login="eve", id="j9")],
+                    "memos": [aa.account(login="ada", email="ada@x", id="ada")],
+                    "music-assistant": [aa.account(login="ada", id="m1")]}
+        calls = []
+
+        async def read(ad, url, key):
+            return {"accounts": accounts[ad.key], "error": None}
+
+        def rec(app):
+            async def f(client, url, key, acc, step, pic):
+                calls.append((app, acc["id"], step.do, step.value))
+            return f
+        saved = (nav._read_app, dict(av.PUSH), nav.ADMINS, os.environ.get("NAV_PUBLIC_URL"))
+        nav._read_app = read
+        av.PUSH.update({k: rec(k) for k in av.APPS})
+        nav.ADMINS = {"ada@x"}
+        os.environ["NAV_PUBLIC_URL"] = "https://nav.example.com/"
+        try:
+            self.put(png(7))                         # Save: pushed after the answer
+            sha = images.name(png(7))
+            self.assertEqual(sorted(calls), [("jellyfin", "j1", "set", sha), ("memos", "ada", "set", sha),
+                                             ("music-assistant", "m1", "set", "https://nav.example.com/u/ada/avatar")])
+            shown = {p["app"]: p["state"] for p in self.c.get("/api/me/profile", headers=ADA).json()["pushes"]}
+            self.assertEqual(shown, {"jellyfin": "updated", "memos": "updated", "music-assistant": "updated"})
+
+            calls.clear()
+            accounts["music-assistant"][0]["avatar"] = "https://nav.example.com/u/ada/avatar"
+            r = self.c.post("/api/admin/avatars/sync", headers=ADA)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(calls, [], "nothing changed, nothing pushed")
+            got = r.json()["people"]
+            self.assertEqual({k: v["state"] for k, v in got["ada@x"].items()},
+                             {"jellyfin": "same", "memos": "same", "music-assistant": "same"})
+            self.assertEqual({v["state"] for v in got["bob@x"].values()}, {"no-account"})
+
+            self.c.delete("/api/me/avatar", headers=ADA)
+            self.assertEqual(sorted(c[:3] for c in calls), [("jellyfin", "j1", "clear"), ("memos", "ada", "clear")])
+            calls.clear()
+            self.c.post("/api/admin/avatars/sync", headers=ADA)
+            self.assertEqual(calls, [], "cleared once; never again, and never one nav didn't set")
+            self.assertEqual(self.c.post("/api/admin/avatars/sync", headers=BOB).status_code, 403)
+        finally:
+            nav._read_app, nav.ADMINS = saved[0], saved[2]
+            av.PUSH.clear()
+            av.PUSH.update(saved[1])
+            if saved[3] is None:
+                os.environ.pop("NAV_PUBLIC_URL", None)
+            else:
+                os.environ["NAV_PUBLIC_URL"] = saved[3]
+
+    def test_failures_are_kept_not_raised(self):
+        import avatars as av
+        import appaccounts as aa
+
+        async def read(ad, url, key):
+            if ad.key == "memos":
+                return {"accounts": [], "error": "the key was refused (does it belong to an admin?)"}
+            return {"accounts": [aa.account(login="ada", id="x")], "error": None}
+
+        async def boom(*a):
+            raise ValueError("Music Assistant: The users.manage scope is required")
+        saved = (nav._read_app, dict(av.PUSH))
+        nav._read_app = read
+        av.PUSH["music-assistant"] = boom
+
+        async def ok(*a):
+            return None
+        av.PUSH["jellyfin"] = ok
+        try:
+            r = self.put(png(8))
+            self.assertEqual(r.status_code, 200, "the Save itself never fails for a push")
+            shown = {p["app"]: (p["state"], p["detail"])
+                     for p in self.c.get("/api/me/profile", headers=ADA).json()["pushes"]}
+            self.assertEqual(shown["jellyfin"][0], "updated")
+            self.assertEqual(shown["memos"][0], "skipped")
+            self.assertIn("refused", shown["memos"][1])
+            self.assertEqual(shown["music-assistant"], ("failed", "Music Assistant: The users.manage scope is required"))
+        finally:
+            nav._read_app = saved[0]
+            av.PUSH.clear()
+            av.PUSH.update(saved[1])
 
     def test_checks_like_any_upload(self):
         self.assertEqual(self.put(b"<svg/>").status_code, 422)

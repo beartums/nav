@@ -369,7 +369,7 @@ function refresh() {
       GROUP_ORDER = LAYOUT ? groupOrder()
         : Array.isArray(SITE.group_order) ? SITE.group_order : [];
       applySite();
-      document.getElementById('who').textContent = data.user || '';
+      showWho(data.user || '');
       IS_ADMIN = !!data.admin;
       MAY_IMPERSONATE = !!data.may_impersonate;
       MUSIC_ON = !!data.music;
@@ -459,3 +459,20 @@ setInterval(function () {
     if (page || api) { versionNote(page && api ? 'page and nav-api' : page ? 'page' : 'nav-api'); }
   });
 }, 3 * 60000);
+
+/** The signed-in person in the header: their avatar and email, a button that
+ *  opens My profile (profile.js). */
+function showWho(email) {
+  var who = document.getElementById('who');
+  who.innerHTML = '';
+  if (!email) { return; }
+  var b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'who-btn';
+  b.id = 'who-btn';
+  b.title = 'My profile';
+  b.appendChild(personAvatar(avatarPath(email), '', 22));
+  b.appendChild(document.createTextNode(email));
+  b.addEventListener('click', function () { profileDialog(); });
+  who.appendChild(b);
+}

@@ -328,3 +328,37 @@ function dlgMovable(box) {
   box.addEventListener('pointerup', function () { from = null; });
   return box;
 }
+
+// --- people's avatars (api/profiles.py: /u/<name>/avatar) -------------------------
+// One small round picture before a person's name, wherever a person is shown.
+// The address always answers (a picture, or initials drawn by the server), so
+// a failure is a network one: the picture then goes and the box stays, with
+// `fallback` (the marker the place showed before, if any) in it. Same size
+// either way, so nothing moves when a picture fails.
+
+/** nav's address for someone's avatar, relative to the page: by username, or email. */
+function avatarPath(name) {
+  return 'u/' + encodeURIComponent(String(name || '')).replace(/%40/g, '@') + '/avatar';
+}
+
+/** A `size` px round avatar for `name` from `src` (null: just `fallback`, or an
+ *  empty disc). Lazy, so a long list costs only what is on screen. */
+function personAvatar(src, name, size, fallback) {
+  size = size || 18;
+  var box = document.createElement('span');
+  box.className = 'av';
+  box.style.width = size + 'px';
+  box.style.height = size + 'px';
+  if (fallback) { box.appendChild(fallback); }
+  if (!src) { box.classList.add('av-none'); return box; }
+  var img = document.createElement('img');
+  img.setAttribute('loading', 'lazy');
+  img.setAttribute('decoding', 'async');
+  img.alt = name || '';
+  img.width = size;
+  img.height = size;
+  img.addEventListener('error', function () { img.remove(); box.classList.add('av-none'); });
+  img.src = src;
+  box.appendChild(img);
+  return box;
+}

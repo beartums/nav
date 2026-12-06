@@ -438,3 +438,25 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS user_profiles_avatar ON user_profiles (avatar_sha);
+
+-- Avatar pushes (avatars.py): per person and app, what nav last put there
+-- (`pushed`: a picture's sha, or Music Assistant's URL; NULL after a clear or
+-- before any push) and how the last try went. `pushed` is what lets nav clear
+-- only a picture it set itself, never one someone chose in the app.
+CREATE TABLE IF NOT EXISTS avatar_pushes (
+    email   TEXT        NOT NULL,
+    app     TEXT        NOT NULL,
+    pushed  TEXT,
+    state   TEXT        NOT NULL,
+    detail  TEXT        NOT NULL DEFAULT '',
+    at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (email, app)
+);
+
+-- The nightly avatar catch-up's last local day. Claiming a day is one UPDATE
+-- that only one replica can win, and a restart doesn't run it twice.
+CREATE TABLE IF NOT EXISTS avatar_sync_state (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    last_day DATE
+);
+INSERT INTO avatar_sync_state (id, last_day) VALUES (1, NULL) ON CONFLICT (id) DO NOTHING;

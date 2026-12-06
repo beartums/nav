@@ -99,3 +99,24 @@ class Undo(unittest.TestCase):
                                 PEOPLE, CHORES)
         self.assertEqual((ev[0]["group"], ev[0]["pending"]["kind"]), ("sw_abc", "undo"))
         self.assertTrue(ev[0]["sub"].endswith("undo pending"))
+
+
+class Avatars(unittest.TestCase):
+    def test_choreboard_first_then_nav_then_none(self):
+        pub = "https://chores.example.com"
+        self.assertEqual(chorecal.avatar({"avatar_url": "https://img.example.com/a.png", "email": "a@x"}, pub),
+                         "https://img.example.com/a.png")
+        self.assertEqual(chorecal.avatar({"avatar_url": "/api/people/3/avatar"}, pub),
+                         "https://chores.example.com/api/people/3/avatar", "a path is choreboard's")
+        self.assertEqual(chorecal.avatar({"avatar_url": "//evil.example/x", "email": "Ann@X.test"}, pub),
+                         "u/ann@x.test/avatar", "not a protocol-relative URL")
+        self.assertEqual(chorecal.avatar({"email": "a b@x"}), "u/a%20b@x/avatar")
+        self.assertIsNone(chorecal.avatar({"name": "Kid"}), "no email: the page keeps its dot")
+
+    def test_legend_carries_it_only_when_there_is_one(self):
+        people = [{"id": 1, "name": "Evan", "email": "evan@x"}, {"id": 2, "name": "Toby"}]
+        _, legend = chorecal.events([{"id": 1, "date": "2026-12-06", "person_id": 1, "chore_id": 1},
+                                     {"id": 2, "date": "2026-12-06", "person_id": 2, "chore_id": 1}],
+                                    people, [{"id": 1, "title": "Bins"}])
+        self.assertEqual(legend[0]["avatar"], "u/evan@x/avatar")
+        self.assertNotIn("avatar", legend[1])

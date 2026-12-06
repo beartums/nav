@@ -43,7 +43,7 @@ from typing import Any, Callable
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -52,6 +52,7 @@ from psycopg_pool import AsyncConnectionPool
 from urls import group_can_see, launchable, offered_to, pick_account, valid_slug
 import access
 import appaccounts
+import avatars
 import creds
 import health
 import images
@@ -128,9 +129,11 @@ async def lifespan(_: FastAPI):
     providers.EVENT_LOG = event_log
     checks = asyncio.create_task(health.loop())
     recorder = asyncio.create_task(jobs.loop(pool))
+    nightly = asyncio.create_task(avatar_loop())
     yield
     checks.cancel()
     recorder.cancel()
+    nightly.cancel()
     await pool.close()
 
 
@@ -1157,7 +1160,8 @@ async def my_profile(request: Request, who: str) -> dict[str, Any]:
     path = profiles.avatar_path(me_ak["username"] if me_ak else None, who)
     return {"email": who, "username": me_ak["username"] if me_ak else None,
             "name": me_ak["name"] if me_ak else None, "authentik": me_ak is not None,
-            "avatar_path": path, "avatar_url": public_base(request) + path, "has_avatar": sha is not None}
+            "avatar_path": path, "avatar_url": public_base(request) + path, "has_avatar": sha is not None,
+            "pushes": await avatar_pushes(who)}
 
 
 @app.get("/api/me/profile")
@@ -1166,10 +1170,11 @@ async def get_my_profile(request: Request, who: str = Depends(whoami)) -> dict[s
 
 
 @app.put("/api/me/avatar")
-async def set_my_avatar(request: Request, who: str = Depends(whoami)) -> dict[str, Any]:
+async def set_my_avatar(request: Request, tasks: BackgroundTasks, who: str = Depends(whoami)) -> dict[str, Any]:
     """The raw image bytes as the body: checked, stored and counted like
     POST /api/images (it IS one of your uploads), then made your avatar. The
-    picture it replaces stays among your uploads."""
+    picture it replaces stays among your uploads. Then pushed to the apps that
+    can't fetch it (avatars.py), after the answer is sent."""
     data = await request.body()
     sha, mime = checked_image(data)
     async with pool.connection() as conn:  # type: ignore[union-attr]
@@ -1178,14 +1183,17 @@ async def set_my_avatar(request: Request, who: str = Depends(whoami)) -> dict[st
             await conn.execute(
                 "INSERT INTO user_profiles (email, avatar_sha) VALUES (%s, %s) ON CONFLICT (email) "
                 "DO UPDATE SET avatar_sha = EXCLUDED.avatar_sha, updated_at = now()", (who, sha))
+    tasks.add_task(sync_avatars, [who], public_base(request))
     return await my_profile(request, who)
 
 
 @app.delete("/api/me/avatar")
-async def clear_my_avatar(request: Request, who: str = Depends(whoami)) -> dict[str, Any]:
-    """Back to initials. The picture stays among your uploads."""
+async def clear_my_avatar(request: Request, tasks: BackgroundTasks, who: str = Depends(whoami)) -> dict[str, Any]:
+    """Back to initials. The picture stays among your uploads; apps nav had
+    pushed it to lose it (avatars.py), after the answer is sent."""
     async with pool.connection() as conn:  # type: ignore[union-attr]
         await conn.execute("UPDATE user_profiles SET avatar_sha = NULL, updated_at = now() WHERE email = %s", (who,))
+    tasks.add_task(sync_avatars, [who], public_base(request))
     return await my_profile(request, who)
 
 
@@ -1198,13 +1206,16 @@ async def avatar_image(email: str) -> tuple[bytes, str, str] | None:
     return (bytes(row["data"]), row["mime"], row["sha"]) if row else None
 
 
-@app.get("/u/{name}/avatar", include_in_schema=False)
+@app.api_route("/u/{name}/avatar", methods=["GET", "HEAD"], include_in_schema=False)
 async def public_avatar(name: str, request: Request, s: str | None = None) -> Response:
     """Someone's avatar, at an address that never changes: <name> is an
     Authentik username or email. NO IDENTITY: apps fetch this without a
     session, so it is the one route that doesn't call whoami -- and it
     answers 200 for every name, a picture or initials, so it can't be used to
-    ask who exists (see profiles.py). ?s= sizes the initials only."""
+    ask who exists (see profiles.py). ?s= sizes the initials only.
+
+    HEAD answers exactly as GET, without the body: Authentik probes an avatar
+    URL with HEAD first, and takes an error as the whole host being down."""
     found = profiles.resolve(name, await DIRECTORY.get())
     got = await avatar_image(found["email"]) if found else None
     if got is not None:
@@ -1216,7 +1227,156 @@ async def public_avatar(name: str, request: Request, s: str | None = None) -> Re
     headers = {**profiles.HEADERS, "ETag": etag}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
+    if request.method == "HEAD":
+        return Response(media_type=mime, headers={**headers, "Content-Length": str(len(data))})
     return Response(content=data, media_type=mime, headers=headers)
+
+
+# --- avatar pushes: the picture, into apps that can't fetch it (avatars.py) ---
+
+_AVATAR_LOCK: asyncio.Lock | None = None
+
+
+def avatar_base(fallback: str | None = None) -> str | None:
+    """nav's public address for an app to fetch avatars from, ending in /:
+    NAV_PUBLIC_URL, else https://nav.<NAV_APP_DOMAIN> (the address every app
+    gets by default, creds.py), else the caller's own address when there is one."""
+    url = os.environ.get("NAV_PUBLIC_URL", "").strip().rstrip("/")
+    if not url and creds.APP_DOMAIN:
+        url = f"https://nav.{creds.APP_DOMAIN}"
+    return url + "/" if url else fallback
+
+
+async def avatar_pushes(email: str) -> list[dict[str, Any]]:
+    """The last push to each app for one person, for the Profile page."""
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        rows = {r["app"]: r for r in await (await conn.execute(
+            "SELECT app, state, detail, at FROM avatar_pushes WHERE email = %s", (email,))).fetchall()}
+    return [{"app": k, "label": appaccounts.ADAPTERS[k].label, "state": rows[k]["state"],
+             "detail": rows[k]["detail"], "at": rows[k]["at"].isoformat()}
+            for k in avatars.APPS if k in rows]
+
+
+async def sync_avatars(emails: list[str] | None = None, fallback: str | None = None) -> dict[str, Any]:
+    """Push avatars for these people (everyone in Authentik when None):
+    {people: {email: {app: {state, detail}}}, apps: {app: error|None}}. Never
+    raises -- it runs after a request has been answered, and nightly."""
+    global _AVATAR_LOCK
+    if _AVATAR_LOCK is None:
+        _AVATAR_LOCK = asyncio.Lock()
+    async with _AVATAR_LOCK:                # one at a time: a Save during the nightly waits
+        try:
+            return await _sync_avatars(emails, avatar_base(fallback))
+        except Exception as exc:  # noqa: BLE001 -- logged and reported, never raised
+            print(f"avatars: sync failed: {type(exc).__name__}: {exc}", flush=True)
+            return {"people": {}, "apps": {}, "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+async def _sync_avatars(emails: list[str] | None, base: str | None) -> dict[str, Any]:
+    users = [u for u in await DIRECTORY.get() if u.get("email")]
+    if emails is not None:
+        want = {e.lower() for e in emails}
+        users = [u for u in users if str(u["email"]).strip().lower() in want]
+    out: dict[str, Any] = {"people": {}, "apps": {}}
+    if not users:
+        return out
+    links: dict[str, dict[str, int]] = {}
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        for r in await (await conn.execute("SELECT app, account, person_pk FROM account_links")).fetchall():
+            links.setdefault(r["app"], {})[r["account"]] = r["person_pk"]
+        pushed = {(r["email"], r["app"]): r["pushed"] for r in await (await conn.execute(
+            "SELECT email, app, pushed FROM avatar_pushes")).fetchall()}
+
+    # Each app's accounts, read and matched the way App accounts does.
+    conns: dict[str, tuple[str, str]] = {}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for k in avatars.APPS:
+        ad = appaccounts.ADAPTERS[k]
+        url, key, _ = creds.resolve(ad.conn)
+        got = await _read_app(ad, url, key)
+        out["apps"][k] = got["error"]
+        if not got["error"]:
+            conns[k], found[k] = (url, key), got["accounts"]
+    cells = appaccounts.match(users, found, {}, links=links)["people"]
+
+    async with httpx.AsyncClient(timeout=20) as client:
+        for u in users:
+            email = str(u["email"]).strip().lower()
+            got = await avatar_image(email)
+            pic = avatars.Picture(*got) if got else None
+            url = base + profiles.avatar_path(u.get("username"), email) if base else None
+            res: dict[str, dict[str, str]] = {}
+            for k in avatars.APPS:
+                label = appaccounts.ADAPTERS[k].label
+                before = pushed.get((email, k))
+                if out["apps"][k] is not None:
+                    state, detail, after = "skipped", out["apps"][k], before
+                else:
+                    cell = (cells.get(u["pk"]) or {}).get(k)
+                    acc = next((a for a in found[k] if cell and cell.get("status") != "missing"
+                                and appaccounts.acct_key(a) == cell.get("key")), None)
+                    if acc is None:
+                        state, detail, after = "no-account", f"no {label} account", before
+                    else:
+                        step = avatars.plan(k, pic, before, acc.get("avatar"), url)
+                        state, detail, after = step.state, step.detail, before
+                        if step.do != "none":
+                            try:
+                                await avatars.PUSH[k](client, *conns[k], acc, step, pic)
+                                after = avatars.remembered(step, before)
+                            except httpx.HTTPStatusError as exc:
+                                code = exc.response.status_code
+                                state, detail = "failed", (avatars.REFUSED[k] if code in (401, 403)
+                                                           else f"HTTP {code}: {exc.response.text[:160]}")
+                            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                                state, detail = "failed", _http_why(exc, conns[k][0])
+                res[k] = {"state": state, "detail": detail}
+                async with pool.connection() as conn:  # type: ignore[union-attr]
+                    await conn.execute(
+                        "INSERT INTO avatar_pushes (email, app, pushed, state, detail) VALUES (%s, %s, %s, %s, %s) "
+                        "ON CONFLICT (email, app) DO UPDATE SET pushed = EXCLUDED.pushed, state = EXCLUDED.state, "
+                        "detail = EXCLUDED.detail, at = now()", (email, k, after, state, detail))
+            out["people"][email] = res
+            print(f"avatars: {email}: {avatars.summary(res)}", flush=True)
+    return out
+
+
+async def _claim_avatar_day(day: Any) -> bool:
+    """Take today's nightly run; False when another replica (or an earlier
+    start) already has."""
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        row = await (await conn.execute(
+            "UPDATE avatar_sync_state SET last_day = %s WHERE id = 1 AND (last_day IS NULL OR last_day < %s) "
+            "RETURNING id", (day, day))).fetchone()
+    return row is not None
+
+
+async def avatar_loop() -> None:
+    """The nightly catch-up: every 15 minutes, is today's due (avatars.due)?
+    The first look waits two minutes, so a start isn't also a burst of pushes."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    try:
+        zone = ZoneInfo(os.environ.get("NAV_TZ") or "UTC")
+    except Exception:  # noqa: BLE001 -- a bad NAV_TZ: UTC rather than no catch-up
+        zone = ZoneInfo("UTC")
+    await asyncio.sleep(120)
+    while True:
+        try:
+            now = dt.datetime.now(zone)
+            if avatars.due(now, None) and await _claim_avatar_day(now.date()):
+                await sync_avatars()
+        except Exception as exc:  # noqa: BLE001 -- a failed round waits for the next
+            print(f"avatars: nightly round failed: {type(exc).__name__}: {exc}", flush=True)
+        await asyncio.sleep(900)
+
+
+@app.post("/api/admin/avatars/sync")
+async def admin_sync_avatars(request: Request, who: str = Depends(require_admin)) -> dict[str, Any]:
+    """Push everyone's avatar now: {people: {email: {app: {state, detail}}},
+    apps: {app: why it couldn't be read, or null}}."""
+    print(f"avatars: {who} ran a sync", flush=True)
+    return await sync_avatars(None, public_base(request))
 
 
 @app.put("/api/layouts/{lid}/style")

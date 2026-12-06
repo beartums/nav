@@ -640,7 +640,9 @@ function renderCalendar(el, d, o) {
       var s = document.createElement(people ? 'button' : 'span');
       var i = document.createElement('i');
       i.style.background = item[1];
-      s.appendChild(i);
+      // A person with an avatar: the picture, their colour inside it should it fail.
+      var pic = people && d.legend[n].avatar;
+      s.appendChild(pic ? personAvatar(pic, '', 14, i) : i);
       s.appendChild(document.createTextNode(item[0]));
       if (people) {
         // Click a person to show only theirs; click more to add them; click
@@ -1150,7 +1152,8 @@ function calActAs(d, defId, asValue) {
       it.type = 'button';
       it.setAttribute('role', 'menuitem');
       it.className = 'cal-as-chip';
-      it.textContent = p.name;
+      if (p.avatar) { it.appendChild(personAvatar(p.avatar, '', 16)); }
+      it.appendChild(document.createTextNode(p.name));
       it.addEventListener('click', function (e2) {
         stop(e2); e2.preventDefault();
         WIDGET_AS[defId] = asValue ? asValue(p.id) : p.id;

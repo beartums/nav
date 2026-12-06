@@ -82,9 +82,42 @@ max-age=300`, so a change shows within five minutes.
   nothing). A new user's address works within five minutes; a deactivated
   user's falls back to initials.
 
+- **HEAD works too**, with GET's status and headers and no body (Authentik
+  probes an avatar URL with HEAD first).
+
+nav's own pages show the same avatars: yours in the header (click it for My
+profile), each person's beside their name in Access, and in a choreboard
+widget's legend and act-as menu (choreboard's own `avatar_url` when it sends
+one, else nav's, else the colour dot as before).
+
 API (signed in): `GET /api/me/profile` → `{email, username, name, avatar_url,
-avatar_path, has_avatar, authentik}`; `PUT /api/me/avatar` with the raw image
+avatar_path, has_avatar, authentik, pushes}`; `PUT /api/me/avatar` with the raw image
 as the body; `DELETE /api/me/avatar`. The logic is in `api/profiles.py`.
+
+### Pushed into apps that can't fetch it
+
+Some apps take an avatar only as an upload. nav pushes it into them for each
+person's account there (the account App accounts matched, with the key from
+User management):
+
+| App | What nav sets | The key must be |
+|---|---|---|
+| Jellyfin | the picture (Seerr follows Jellyfin) | an API key (admin) |
+| Memos | the picture, as a data: URI (2 MiB at most) | an **admin's** token |
+| Music Assistant | the `/u/<username>/avatar` URL, once | a token with `users.manage` |
+
+- **When:** after Save or Remove on My profile (the save doesn't wait),
+  nightly after 03:00 `NAV_TZ` for everyone, and on `POST
+  /api/admin/avatars/sync` (admin), which answers per person and app.
+- **Only what nav set:** nav remembers what it pushed. Remove clears a
+  Jellyfin or Memos picture only if nav put it there; a picture someone chose
+  in the app is never touched, and a picture nav already pushed isn't pushed
+  again. Music Assistant always gets the URL (initials when there's no picture).
+- **Nothing converted:** nav stores JPEG, PNG, WebP or GIF, which both apps
+  take; a picture an app can't take is skipped, with the reason.
+- **Results:** My profile shows an indicator per app (hover, or press and
+  hold, for what happened and when). An app without a key, or a person
+  without an account there, is skipped, not an error. Logic: `api/avatars.py`.
 
 ## Links to a place
 
@@ -151,6 +184,7 @@ through Pomerium** — anyone who can reach it directly can name any user.
 | `NAV_NEW_PERSON_GROUPS` | groups Add person pre-selects (default `family`; only Terraform-managed ones are offered) |
 | `NAV_AUTHENTIK_PUBLIC_URL` | Authentik's public address. Unused since Add person always sets a password (kept for recovery links) |
 | `NAV_APP_DOMAIN` | apps' public links default to `https://<slug>.<this>` |
+| `NAV_PUBLIC_URL` | nav's own public address, for the avatar URL given to Music Assistant (default `https://nav.<NAV_APP_DOMAIN>`) |
 | `NAV_<APP>_URL`, `_KEY`, `_PUBLIC` | per-app upstream URL, API key and public link (or set them in the UI) |
 | `NAV_SECRET_KEY` | encrypts API keys stored from the UI |
 | `NAV_TZ` | the household's time zone, for calendars and clocks |
