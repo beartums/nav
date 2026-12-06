@@ -123,7 +123,7 @@ function profileDialog(whose) {
       var f = file.files && file.files[0];
       if (!f) { return; }
       say('Reading the picture…');
-      shrinkImage(f, AVATAR_SIDE).then(function (blob) {
+      shrinkImage(f, AVATAR_SIDE, { square: true }).then(function (blob) {
         if (staged && staged.url) { URL.revokeObjectURL(staged.url); }
         staged = { blob: blob, url: URL.createObjectURL(blob) };
         say('New picture not saved yet');

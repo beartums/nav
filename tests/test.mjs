@@ -6439,6 +6439,29 @@ test("profile: an admin opens someone's profile from their avatar and sets their
 
 // --- people's avatars (core.js personAvatar; api/profiles.py /u/<name>/avatar) -------
 
+test('shrinking a picture keeps transparency: any see-through pixel means PNG, not a black JPEG', async () => {
+  const { window } = await boot();
+  const ctx = (alphas) => ({ getImageData: () => ({ data: Uint8ClampedArray.from(alphas.flatMap((a) => [9, 9, 9, a])) }) });
+  assert.equal(window.hasTransparency(ctx([255, 255, 255]), 3, 1), false, 'solid: JPEG is fine');
+  assert.equal(window.hasTransparency(ctx([255, 0, 255]), 3, 1), true, 'a clear pixel');
+  assert.equal(window.hasTransparency(ctx([255, 254]), 2, 1), true, 'even a slightly see-through one');
+  assert.equal(window.hasTransparency({ getImageData: () => { throw new Error('tainted'); } }, 1, 1), false,
+               'unreadable: as before');
+});
+
+test('an avatar is trimmed to what you can see: faint glow and empty margins go', async () => {
+  const { window } = await boot();
+  // 6x4, alpha per pixel: a faint (32) glow round a solid 2x2 block at (2,1).
+  const A = [0, 0, 0, 0, 0, 0,
+             0, 32, 255, 255, 32, 0,
+             0, 32, 255, 200, 32, 0,
+             0, 0, 0, 0, 0, 0];
+  const ctx = { getImageData: () => ({ data: Uint8ClampedArray.from(A.flatMap((a) => [1, 1, 1, a])) }) };
+  assert.deepEqual([...window.visibleBox(ctx, 6, 4)], [2, 1, 2, 2]);
+  const none = { getImageData: () => ({ data: new Uint8ClampedArray(4 * 4) }) };
+  assert.equal(window.visibleBox(none, 2, 2), null, 'nothing visible: keep it all');
+});
+
 test('avatar peek: hovering an avatar shows a big copy; leaving hides it; no picture, no peek', async () => {
   const { window, doc } = await boot();
   const box = window.personAvatar('u/ada/avatar', 'Ada', 22);
