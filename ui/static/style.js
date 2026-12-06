@@ -57,6 +57,14 @@ var IMG_LONG_SIDE = 2400;       // px: plenty for a background on a big screen
  *  4000px; this makes it a few hundred KB, and the server's 3 MB cap is
  *  then a guard rather than a wall. Rejects what the browser can't decode.
  *  `longSide` overrides the limit (an avatar needs far less). */
+/** Whether any pixel the canvas holds is less than opaque. */
+function hasTransparency(ctx, w, h) {
+  var d;
+  try { d = ctx.getImageData(0, 0, w, h).data; } catch (e) { return false; }
+  for (var i = 3; i < d.length; i += 4) { if (d[i] < 255) { return true; } }
+  return false;
+}
+
 function shrinkImage(file, longSide) {
   var load = window.createImageBitmap ? createImageBitmap(file) : new Promise(function (ok, fail) {
     var img = new Image();
@@ -68,10 +76,14 @@ function shrinkImage(file, longSide) {
     var w = img.width, h = img.height, k = Math.min(1, (longSide || IMG_LONG_SIDE) / Math.max(w, h));
     var c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    var ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    // JPEG has no transparency (it comes out black), so a picture with any
+    // see-through pixel stays a PNG; a solid one becomes a small JPEG.
+    var clear = hasTransparency(ctx, c.width, c.height);
     return new Promise(function (ok, fail) {
       c.toBlob(function (b) { if (b) { ok(b); } else { fail(new Error('could not encode the picture')); } },
-               'image/jpeg', 0.85);
+               clear ? 'image/png' : 'image/jpeg', clear ? undefined : 0.85);
     });
   }, function () { throw new Error('this browser cannot read that picture (HEIC? save it as JPEG first)'); });
 }
