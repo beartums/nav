@@ -6284,3 +6284,91 @@ test('the combined week: the day pop-up shows the mark\'s picture, and its weath
   window.calDayClose();
   assert.equal(doc.querySelector('.cal-sub-pop'), null, 'closes with the day\'s');
 });
+
+// --- My profile (profile.js; api/profiles.py) ------------------------------------
+const PROFILE = { email: 'ada@example.com', username: 'ada', name: 'Ada Lovelace', authentik: true,
+                  avatar_path: 'u/ada/avatar', avatar_url: 'https://nav.example.com/u/ada/avatar', has_avatar: false };
+
+async function openProfile(start) {
+  let seenRef = null;
+  let state = { ...start };
+  const { window, doc, seen } = await boot(APPS, null, (u) => {
+    if (!u.startsWith('api/me/')) { return null; }
+    const last = seenRef && seenRef[seenRef.length - 1];
+    if (last && last.url === 'api/me/avatar') { state = { ...state, has_avatar: last.method === 'PUT' }; }
+    return state;
+  }, (w) => {
+    Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { w.copied = t; return Promise.resolve(); } } });
+  });
+  seenRef = seen;
+  click(doc.getElementById('menu-btn'));
+  click(doc.getElementById('menu-profile'));
+  await settle(window, () => doc.getElementById('profile-url'), 'the profile');
+  return { window, doc, seen, dlg: doc.getElementById('profile-dlg') };
+}
+
+test('profile: shows who Authentik says you are and the avatar URL to give apps', async () => {
+  const { window, doc, seen, dlg } = await openProfile(PROFILE);
+  assert.ok(seen.some((r) => r.url === 'api/me/profile'));
+  assert.ok(dlg.classList.contains('dlg'), 'a movable dialog');
+  const url = doc.getElementById('profile-url');
+  assert.equal(url.value, 'https://nav.example.com/u/ada/avatar');
+  assert.equal(url.readOnly, true);
+  const hover = 'Use this anywhere an app asks for an avatar URL.';
+  assert.equal(url.title, hover);
+  assert.equal(doc.getElementById('profile-copy').title, hover);
+  click(doc.getElementById('profile-copy'));
+  await settle(window, () => window.copied, 'copied');
+  assert.equal(window.copied, 'https://nav.example.com/u/ada/avatar');
+  assert.match(dlg.querySelector('.prof-note').textContent, /copied/);
+  const facts = [...dlg.querySelectorAll('.prof-row')].map((r) => r.textContent);
+  assert.deepEqual(facts, ['NameAda Lovelace', 'Usernameada', 'Emailada@example.com']);
+  assert.equal(dlg.querySelectorAll('.prof-facts input').length, 0, 'read-only text, not fields');
+  assert.match(dlg.textContent, /come from Authentik: change them there/);
+  assert.equal(dlg.querySelector('.prof-avatar').getAttribute('src'), 'u/ada/avatar');
+  assert.match(dlg.querySelector('.prof-ind').title, /apps see your initials/);
+  assert.equal(doc.getElementById('profile-remove').disabled, true, 'nothing to remove');
+  assert.equal(doc.getElementById('profile-save').disabled, true);
+});
+
+test('profile: a new picture is staged, and Save sends it', async () => {
+  const { window, doc, seen, dlg } = await openProfile(PROFILE);
+  const blob = new window.Blob(['x'], { type: 'image/jpeg' });
+  let asked = null;
+  window.shrinkImage = (f, side) => { asked = side; return Promise.resolve(blob); };
+  window.URL.createObjectURL = () => 'blob:preview';
+  window.URL.revokeObjectURL = () => {};
+  const file = dlg.querySelector('input[type=file]');
+  Object.defineProperty(file, 'files', { value: [new window.File(['raw'], 'me.png', { type: 'image/png' })] });
+  file.dispatchEvent(new window.Event('change'));
+  await settle(window, () => dlg.querySelector('.prof-avatar').getAttribute('src') === 'blob:preview', 'preview');
+  assert.equal(asked, 512, 'shrunk to avatar size first');
+  assert.equal(seen.some((r) => r.url === 'api/me/avatar'), false, 'picking only stages');
+  assert.match(dlg.querySelector('.prof-ind').title, /not saved yet/);
+  const save = doc.getElementById('profile-save');
+  assert.equal(save.textContent, 'Save (1)');
+  click(save);
+  await settle(window, () => /Saved/.test(dlg.querySelector('.prof-note').textContent), 'saved');
+  const put = seen.find((r) => r.url === 'api/me/avatar');
+  assert.equal(put.method, 'PUT');
+  assert.equal(put.body, blob, 'the shrunk picture, as the body');
+  assert.match(dlg.querySelector('.prof-avatar').getAttribute('src'), /^u\/ada\/avatar\?v=\d+$/, 'past the 5-minute cache');
+  assert.equal(dlg.querySelector('.prof-ind').title, 'Your picture');
+  assert.equal(save.disabled, true);
+});
+
+test('profile: Remove is a pressed button until Save', async () => {
+  const { window, doc, seen, dlg } = await openProfile({ ...PROFILE, has_avatar: true });
+  const remove = doc.getElementById('profile-remove');
+  assert.equal(remove.disabled, false);
+  click(remove);
+  assert.equal(doc.getElementById('profile-remove').getAttribute('aria-pressed'), 'true');
+  click(doc.getElementById('profile-remove'));
+  assert.equal(doc.getElementById('profile-remove').getAttribute('aria-pressed'), 'false', 'clicked again: kept');
+  assert.equal(doc.getElementById('profile-save').disabled, true);
+  click(doc.getElementById('profile-remove'));
+  click(doc.getElementById('profile-save'));
+  await settle(window, () => /removed/.test(dlg.querySelector('.prof-note').textContent), 'removed');
+  assert.equal(seen.find((r) => r.url === 'api/me/avatar').method, 'DELETE');
+  assert.match(dlg.querySelector('.prof-ind').title, /initials/);
+});

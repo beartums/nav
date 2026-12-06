@@ -55,8 +55,9 @@ var IMG_LONG_SIDE = 2400;       // px: plenty for a background on a big screen
 /** A picture made small enough to send: its longest side at most
  *  IMG_LONG_SIDE, re-encoded as JPEG. A phone photo is several MB and
  *  4000px; this makes it a few hundred KB, and the server's 3 MB cap is
- *  then a guard rather than a wall. Rejects what the browser can't decode. */
-function shrinkImage(file) {
+ *  then a guard rather than a wall. Rejects what the browser can't decode.
+ *  `longSide` overrides the limit (an avatar needs far less). */
+function shrinkImage(file, longSide) {
   var load = window.createImageBitmap ? createImageBitmap(file) : new Promise(function (ok, fail) {
     var img = new Image();
     img.onload = function () { ok(img); };
@@ -64,7 +65,7 @@ function shrinkImage(file) {
     img.src = URL.createObjectURL(file);
   });
   return load.then(function (img) {
-    var w = img.width, h = img.height, k = Math.min(1, IMG_LONG_SIDE / Math.max(w, h));
+    var w = img.width, h = img.height, k = Math.min(1, (longSide || IMG_LONG_SIDE) / Math.max(w, h));
     var c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);

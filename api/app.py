@@ -56,6 +56,7 @@ import creds
 import health
 import images
 import people
+import profiles
 import layouts
 import jobs
 import music
@@ -995,43 +996,60 @@ async def set_layout_groups(lid: int, body: dict[str, Any], request: Request,
     return {"ok": True}
 
 
+def checked_image(data: bytes) -> tuple[str, str]:
+    """(sha, mime) for an upload, or 400 saying why not (images.check)."""
+    try:
+        mime = images.check(data)
+    except ValueError as exc:
+        raise bad(exc) from None
+    return images.name(data), mime
+
+
+async def store_image(conn: Any, who: str, data: bytes, sha: str, mime: str) -> None:
+    """Keep the picture and `who`'s claim on it, inside the caller's
+    transaction; 413 past the per-person quota. Shared by backgrounds and
+    avatars, so both count against the same allowance."""
+    mine = await (await conn.execute(
+        "SELECT 1 FROM image_uploads WHERE sha = %s AND owner = %s", (sha, who))).fetchone()
+    if mine is not None:
+        return
+    # Your uploads count against you, even a picture someone else
+    # sent first: deleting is per claim, so the quota is too.
+    used = await (await conn.execute(
+        "SELECT count(*) AS n, COALESCE(sum(i.bytes), 0) AS b FROM image_uploads u "
+        "JOIN images i ON i.sha = u.sha WHERE u.owner = %s", (who,))).fetchone()
+    if used["n"] >= images.PER_OWNER_COUNT or used["b"] + len(data) > images.PER_OWNER_BYTES:
+        raise HTTPException(413, f"you have uploaded {used['n']} images "
+                                 f"({used['b'] // (1024 * 1024)} MB); the limit is "
+                                 f"{images.PER_OWNER_COUNT} or {images.PER_OWNER_BYTES // (1024 * 1024)} MB")
+    await conn.execute(
+        "INSERT INTO images (sha, owner, mime, bytes, data) VALUES (%s, %s, %s, %s, %s) "
+        "ON CONFLICT (sha) DO NOTHING", (sha, who, mime, len(data), data))
+    await conn.execute("INSERT INTO image_uploads (sha, owner) VALUES (%s, %s) "
+                       "ON CONFLICT DO NOTHING", (sha, who))
+
+
 @app.post("/api/images")
 async def upload_image(request: Request, who: str = Depends(whoami)) -> dict[str, Any]:
     """The raw image bytes as the body. Returns {url}: a path to put in a
     background. The same picture again is the same URL, stored once."""
     data = await request.body()
-    try:
-        mime = images.check(data)
-    except ValueError as exc:
-        raise bad(exc) from None
-    sha = images.name(data)
+    sha, mime = checked_image(data)
     async with pool.connection() as conn:  # type: ignore[union-attr]
         async with conn.transaction():
-            mine = await (await conn.execute(
-                "SELECT 1 FROM image_uploads WHERE sha = %s AND owner = %s", (sha, who))).fetchone()
-            if mine is None:
-                # Your uploads count against you, even a picture someone else
-                # sent first: deleting is per claim, so the quota is too.
-                used = await (await conn.execute(
-                    "SELECT count(*) AS n, COALESCE(sum(i.bytes), 0) AS b FROM image_uploads u "
-                    "JOIN images i ON i.sha = u.sha WHERE u.owner = %s", (who,))).fetchone()
-                if used["n"] >= images.PER_OWNER_COUNT or used["b"] + len(data) > images.PER_OWNER_BYTES:
-                    raise HTTPException(413, f"you have uploaded {used['n']} images "
-                                             f"({used['b'] // (1024 * 1024)} MB); the limit is "
-                                             f"{images.PER_OWNER_COUNT} or {images.PER_OWNER_BYTES // (1024 * 1024)} MB")
-                await conn.execute(
-                    "INSERT INTO images (sha, owner, mime, bytes, data) VALUES (%s, %s, %s, %s, %s) "
-                    "ON CONFLICT (sha) DO NOTHING", (sha, who, mime, len(data), data))
-                await conn.execute("INSERT INTO image_uploads (sha, owner) VALUES (%s, %s) "
-                                   "ON CONFLICT DO NOTHING", (sha, who))
+            await store_image(conn, who, data, sha, mime)
     return {"ok": True, "url": f"api/images/{sha}", "bytes": len(data), "mime": mime}
 
 
-async def image_uses(conn: Any, sha: str) -> list[str]:
-    """Where a picture is a background, as names a person can act on: "your
-    dashboard 'Kitchen'", "a template", "the tile 'plex'". Text search on the
-    stored JSON -- the hash is 64 hex characters, so a match is the picture."""
+async def image_uses(conn: Any, sha: str, who: str = "") -> list[str]:
+    """Where a picture is a background or an avatar, as names a person can act
+    on: "your dashboard 'Kitchen'", "a template", "the tile 'plex'", "your
+    avatar". Text search on the stored JSON -- the hash is 64 hex characters,
+    so a match is the picture. Someone else's avatar is not named."""
     out: list[str] = []
+    rows = await (await conn.execute(
+        "SELECT email FROM user_profiles WHERE avatar_sha = %s", (sha,))).fetchall()
+    out += ["your avatar" if r["email"] == who else "someone's avatar" for r in rows]
     rows = await (await conn.execute(
         "SELECT name, kind FROM layouts WHERE style::text LIKE %s OR free_groups::text LIKE %s",
         (f"%{sha}%", f"%{sha}%"))).fetchall()
@@ -1059,7 +1077,7 @@ async def my_images(who: str = Depends(whoami)) -> dict[str, Any]:
         out = []
         for r in rows:
             out.append({"url": f"api/images/{r['sha']}", "bytes": r["bytes"], "mime": r["mime"],
-                        "uploaded": r["created_at"].isoformat(), "used": len(await image_uses(conn, r["sha"]))})
+                        "uploaded": r["created_at"].isoformat(), "used": len(await image_uses(conn, r["sha"], who))})
     return {"images": out, "limit": {"count": images.PER_OWNER_COUNT, "bytes": images.PER_OWNER_BYTES}}
 
 
@@ -1077,9 +1095,9 @@ async def delete_image(sha: str, who: str = Depends(whoami)) -> dict[str, Any]:
                 "SELECT 1 FROM image_uploads WHERE sha = %s AND owner = %s", (sha, who))).fetchone()
             if mine is None:
                 raise HTTPException(404, "not one of your uploads")
-            uses = await image_uses(conn, sha)
+            uses = await image_uses(conn, sha, who)
             if uses:
-                raise HTTPException(409, "still a background on " + "; ".join(uses[:5]) +
+                raise HTTPException(409, "still in use: " + "; ".join(uses[:5]) +
                                          (f" and {len(uses) - 5} more" if len(uses) > 5 else "") +
                                          " -- change those first")
             await conn.execute("DELETE FROM image_uploads WHERE sha = %s AND owner = %s", (sha, who))
@@ -1106,6 +1124,99 @@ async def get_image(sha: str, who: str = Depends(whoami)) -> Response:
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
     })
+
+
+# --- profiles: your avatar, and the address that always shows it (profiles.py) ---
+
+# Usernames resolve against one list of Authentik's users, refetched every
+# few minutes -- never once per request, since /u/ answers anyone.
+DIRECTORY = profiles.Directory(lambda: _ak_users_live())
+
+
+def public_base(request: Request) -> str:
+    """nav's own address as the caller reached it (Pomerium keeps the Host and
+    says the scheme), for showing a full avatar URL."""
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/"
+
+
+async def avatar_sha(conn: Any, email: str) -> str | None:
+    row = await (await conn.execute(
+        "SELECT avatar_sha FROM user_profiles WHERE email = %s", (email,))).fetchone()
+    return row["avatar_sha"] if row else None
+
+
+async def my_profile(request: Request, who: str) -> dict[str, Any]:
+    """{email, username, name, avatar_url, avatar_path, has_avatar, authentik}:
+    name and username from Authentik (null when it can't be asked or doesn't
+    know this email), the picture from nav."""
+    me_ak = profiles.person(who, await DIRECTORY.get())
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        sha = await avatar_sha(conn, who)
+    path = profiles.avatar_path(me_ak["username"] if me_ak else None, who)
+    return {"email": who, "username": me_ak["username"] if me_ak else None,
+            "name": me_ak["name"] if me_ak else None, "authentik": me_ak is not None,
+            "avatar_path": path, "avatar_url": public_base(request) + path, "has_avatar": sha is not None}
+
+
+@app.get("/api/me/profile")
+async def get_my_profile(request: Request, who: str = Depends(whoami)) -> dict[str, Any]:
+    return await my_profile(request, who)
+
+
+@app.put("/api/me/avatar")
+async def set_my_avatar(request: Request, who: str = Depends(whoami)) -> dict[str, Any]:
+    """The raw image bytes as the body: checked, stored and counted like
+    POST /api/images (it IS one of your uploads), then made your avatar. The
+    picture it replaces stays among your uploads."""
+    data = await request.body()
+    sha, mime = checked_image(data)
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        async with conn.transaction():
+            await store_image(conn, who, data, sha, mime)
+            await conn.execute(
+                "INSERT INTO user_profiles (email, avatar_sha) VALUES (%s, %s) ON CONFLICT (email) "
+                "DO UPDATE SET avatar_sha = EXCLUDED.avatar_sha, updated_at = now()", (who, sha))
+    return await my_profile(request, who)
+
+
+@app.delete("/api/me/avatar")
+async def clear_my_avatar(request: Request, who: str = Depends(whoami)) -> dict[str, Any]:
+    """Back to initials. The picture stays among your uploads."""
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        await conn.execute("UPDATE user_profiles SET avatar_sha = NULL, updated_at = now() WHERE email = %s", (who,))
+    return await my_profile(request, who)
+
+
+async def avatar_image(email: str) -> tuple[bytes, str, str] | None:
+    """(bytes, mime, sha) of someone's avatar, or None."""
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        row = await (await conn.execute(
+            "SELECT i.sha, i.mime, i.data FROM user_profiles p JOIN images i ON i.sha = p.avatar_sha "
+            "WHERE p.email = %s", (email,))).fetchone()
+    return (bytes(row["data"]), row["mime"], row["sha"]) if row else None
+
+
+@app.get("/u/{name}/avatar", include_in_schema=False)
+async def public_avatar(name: str, request: Request, s: str | None = None) -> Response:
+    """Someone's avatar, at an address that never changes: <name> is an
+    Authentik username or email. NO IDENTITY: apps fetch this without a
+    session, so it is the one route that doesn't call whoami -- and it
+    answers 200 for every name, a picture or initials, so it can't be used to
+    ask who exists (see profiles.py). ?s= sizes the initials only."""
+    found = profiles.resolve(name, await DIRECTORY.get())
+    got = await avatar_image(found["email"]) if found else None
+    if got is not None:
+        data, mime, etag = got
+    else:
+        data, mime = profiles.initials_svg(name, profiles.size(s)).encode(), "image/svg+xml"
+        etag = images.name(data)[:32]
+    etag = f'"{etag}"'
+    headers = {**profiles.HEADERS, "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type=mime, headers=headers)
 
 
 @app.put("/api/layouts/{lid}/style")
@@ -3464,15 +3575,20 @@ async def _ak_users() -> list[dict[str, Any]]:
         return _AK_CACHE["data"]["users"]
     if _AK_USERS["data"] is not None and time.monotonic() - _AK_USERS["at"] < PANEL_TTL:
         return _AK_USERS["data"]
+    users = await _ak_users_live()
+    _AK_USERS.update(at=time.monotonic(), data=users)
+    return users
+
+
+async def _ak_users_live() -> list[dict[str, Any]]:
+    """Authentik's active people (no service accounts), read now."""
     if not AUTHENTIK_TOKEN:
         raise HTTPException(503, "AUTHENTIK_TOKEN is not set")
     async with httpx.AsyncClient(base_url=AUTHENTIK_URL, headers={"Authorization": f"Bearer {AUTHENTIK_TOKEN}"},
                                  timeout=20) as client:
         r = await client.get("/api/v3/core/users/", params={"page_size": 200, "is_active": "true"})
         r.raise_for_status()
-    users = [x for x in r.json().get("results") or [] if "service" not in str(x.get("type", ""))]
-    _AK_USERS.update(at=time.monotonic(), data=users)
-    return users
+    return [x for x in r.json().get("results") or [] if "service" not in str(x.get("type", ""))]
 
 
 async def _music_read(fresh: bool = False) -> dict[str, Any]:
