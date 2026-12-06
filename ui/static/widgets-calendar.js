@@ -1120,7 +1120,7 @@ function calActAs(d, defId, asValue) {
     chip.className = 'cal-as-on';
     // The person you are acting as, by face: avatar, "as Name", ✕ (the old 👤
     // stays as the fallback inside the avatar's box when there is no picture).
-    chip.appendChild(personAvatar(d.acting_as.avatar || null, '', 16, document.createTextNode('👤')));
+    chip.appendChild(personAvatar(d.acting_as.avatar || null, '', 22, document.createTextNode('👤')));
     chip.appendChild(document.createTextNode(' as ' + d.acting_as.name + ' ✕'));
     chip.title = 'You are acting as ' + d.acting_as.name + '; changes are recorded as you, as them. Click to stop.';
     chip.addEventListener('click', function (ev) {
@@ -1137,7 +1137,7 @@ function calActAs(d, defId, asValue) {
   b.className = 'cal-ib cal-as-pick';
   // Your own face with a switch mark: "be someone else". 👤 without a picture.
   if (d.me_avatar) {
-    b.appendChild(personAvatar(d.me_avatar, '', 16, document.createTextNode('👤')));
+    b.appendChild(personAvatar(d.me_avatar, '', 22, document.createTextNode('👤')));
     var sw = document.createElement('span');
     sw.className = 'cal-as-sw';
     sw.setAttribute('aria-hidden', 'true');
@@ -1165,7 +1165,7 @@ function calActAs(d, defId, asValue) {
       it.type = 'button';
       it.setAttribute('role', 'menuitem');
       it.className = 'cal-as-chip';
-      if (p.avatar) { it.appendChild(personAvatar(p.avatar, '', 16)); }
+      if (p.avatar) { it.appendChild(personAvatar(p.avatar, '', 22)); }
       it.appendChild(document.createTextNode(p.name));
       it.addEventListener('click', function (e2) {
         stop(e2); e2.preventDefault();

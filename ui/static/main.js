@@ -471,7 +471,7 @@ function showWho(email) {
   b.className = 'who-btn';
   b.id = 'who-btn';
   b.title = 'My profile';
-  b.appendChild(personAvatar(avatarPath(email), '', 22));
+  b.appendChild(personAvatar(avatarPath(email), '', 30));
   b.appendChild(document.createTextNode(email));
   b.addEventListener('click', function () { profileDialog(); });
   who.appendChild(b);

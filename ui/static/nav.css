@@ -1690,3 +1690,9 @@ ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .acc-av-btn { padding:0; border:0; background:none; cursor:pointer; border-radius:50%; line-height:0;
   display:inline-flex; vertical-align:middle; }
 .acc-av-btn:hover .av, .acc-av-btn:focus-visible .av { outline:2px solid var(--accent, currentColor); outline-offset:1px; border-radius:50%; }
+
+/* A big copy of an avatar on hover or hold (holdtip.js avatarPeek). */
+.av-peek { position:fixed; z-index:200; pointer-events:none; display:flex; flex-direction:column; align-items:center; gap:6px;
+  padding:6px; border-radius:12px; background:var(--card); border:1px solid var(--line); box-shadow:0 6px 24px rgba(0,0,0,.35); }
+.av-peek img { width:168px; height:168px; border-radius:50%; object-fit:cover; display:block; }
+.av-peek-t { font-size:12px; max-width:200px; text-align:center; color:var(--fg); }

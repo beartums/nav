@@ -6439,6 +6439,28 @@ test("profile: an admin opens someone's profile from their avatar and sets their
 
 // --- people's avatars (core.js personAvatar; api/profiles.py /u/<name>/avatar) -------
 
+test('avatar peek: hovering an avatar shows a big copy; leaving hides it; no picture, no peek', async () => {
+  const { window, doc } = await boot();
+  const box = window.personAvatar('u/ada/avatar', 'Ada', 22);
+  doc.body.appendChild(box);
+  const img = box.querySelector('img');
+  Object.defineProperty(img, 'naturalWidth', { value: 512 });
+  Object.defineProperty(img, 'complete', { value: true });
+  img.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  const peek = doc.querySelector('.av-peek');
+  assert.ok(peek, 'shown after a moment');
+  assert.match(peek.querySelector('img').getAttribute('src'), /u\/ada\/avatar$/);
+  assert.equal(peek.querySelector('img').width, 168);
+  img.dispatchEvent(new window.MouseEvent('mouseout', { bubbles: true, relatedTarget: doc.body }));
+  assert.equal(doc.querySelector('.av-peek'), null, 'gone on leaving');
+  const none = window.personAvatar(null, '', 22);
+  doc.body.appendChild(none);
+  none.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(doc.querySelector('.av-peek'), null, 'nothing to enlarge');
+});
+
 test('avatar helper: lazy, round, sized, alt, and a failed picture leaves its box and fallback', async () => {
   const { window, doc } = await boot();
   assert.equal(window.avatarPath('ada'), 'u/ada/avatar');
