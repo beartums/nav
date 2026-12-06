@@ -22,6 +22,18 @@ header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bott
 .mark { width:40px; height:40px; flex:0 0 40px; border-radius:9px; }
 h1 { font-size:24px; margin:0; letter-spacing:-0.01em; flex:1; }
 .who { color:var(--muted); font-size:13px; }
+.who-btn { display:inline-flex; align-items:center; gap:6px; font:inherit; color:inherit; background:none;
+           border:1px solid transparent; border-radius:14px; padding:1px 8px 1px 2px; cursor:pointer; }
+.who-btn:hover, .who-btn:focus-visible { border-color:var(--line); }
+/* A person's avatar (core.js personAvatar): fixed size, so a failed picture moves nothing. */
+.av { display:inline-flex; align-items:center; justify-content:center; position:relative; flex:none;
+      border-radius:50%; overflow:hidden; vertical-align:middle; }
+.av img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:50%; }
+.av-none:empty { background:var(--line); }
+.acc-who > .av { margin-right:6px; }
+.prof-pushes .prof-v { display:flex; flex-wrap:wrap; gap:4px 12px; }
+.prof-push-w { display:inline-flex; align-items:center; gap:3px; font-size:12px; }
+.cal-as-chip { display:inline-flex; align-items:center; gap:4px; }
 button { font:inherit; padding:7px 14px; border:1px solid var(--line);
          border-radius:7px; background:var(--card); color:var(--fg); cursor:pointer; }
 button:hover { border-color:var(--accent); }

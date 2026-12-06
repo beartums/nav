@@ -921,7 +921,8 @@ class ChoreboardCalendar(Provider):
             if me is None:
                 raise ValueError(f"{who} isn't in Choreboard yet; sign in there once")
             mine = me["id"]
-        events, legend = chorecal.events(entries, people, chores_, mine, config["skipped"])
+        public = creds.resolve("choreboard")[2]
+        events, legend = chorecal.events(entries, people, chores_, mine, config["skipped"], public)
         if not as_me:
             for e in events:
                 e["can"], e["cannot"] = [], {}
@@ -929,7 +930,6 @@ class ChoreboardCalendar(Provider):
         out["week_start"] = WEEKDAYS.index(config["week_start"])
         out["look"] = cal_look(config, "first", "layout")
         out["peek_layout"] = config.get("peek_layout", "most detail")
-        public = creds.resolve("choreboard")[2]
         # Links into Choreboard while acting as someone keep acting as them
         # there (?act_as=<id>; Choreboard checks the viewer is an admin).
         def link(url: str) -> str:
@@ -947,7 +947,9 @@ class ChoreboardCalendar(Provider):
             for n in recent]
         out.update({"legend": legend, "actions": bool(as_me), "unread": unread, "notes": notes,
                     "inbox_url": link(f"{public}/inbox") if public else "",
-                    "people": [{"id": p["id"], "name": p.get("name")} for p in people if p.get("active", 1)],
+                    "people": [{"id": p["id"], "name": p.get("name")}
+                               | ({"avatar": a} if (a := chorecal.avatar(p, public)) else {})
+                               for p in people if p.get("active", 1)],
                     # Choreboard admins may act as anyone else (choreboard checks it again on every call).
                     "can_act_as": bool(real and real.get("role") == "admin" and as_me is not None),
                     "acting_as": {"id": me["id"], "name": me.get("name")} if via and me else None})

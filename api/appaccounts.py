@@ -66,8 +66,10 @@ def adapter(a: Adapter) -> Adapter:
 
 
 def account(login: Any = None, email: Any = None, name: Any = None, admin: bool = False,
-            disabled: bool = False, last_seen: Any = None, note: str = "", id: Any = None) -> dict[str, Any]:
-    """One account in the common shape."""
+            disabled: bool = False, last_seen: Any = None, note: str = "", id: Any = None,
+            avatar: Any = None) -> dict[str, Any]:
+    """One account in the common shape. `avatar` only where an avatar push needs
+    the app's current value (Music Assistant's URL, avatars.py)."""
     def s(v: Any) -> str | None:
         v = str(v).strip() if v not in (None, "") else ""
         return v or None
@@ -77,7 +79,8 @@ def account(login: Any = None, email: Any = None, name: Any = None, admin: bool 
         email = login
     return {"login": s(login), "email": (s(email) or "").lower() or None, "name": s(name),
             "role": "admin" if admin else "user", "disabled": bool(disabled), "last_seen": s(last_seen)} \
-        | ({"note": note} if note else {}) | ({"id": str(id)} if id not in (None, "") else {})
+        | ({"note": note} if note else {}) | ({"id": str(id)} if id not in (None, "") else {}) \
+        | ({"avatar": str(avatar)} if avatar not in (None, "") else {})
 
 
 def acct_key(acc: dict[str, Any]) -> str:
@@ -376,7 +379,7 @@ async def _music_assistant(client: Any, base: str, key: str) -> list[dict[str, A
                           headers={"Authorization": f"Bearer {key}"})
     r.raise_for_status()
     return [account(login=u.get("username"), name=u.get("display_name"), admin=u.get("role") == "admin",
-                    disabled=not u.get("enabled", True), id=u.get("user_id"))
+                    disabled=not u.get("enabled", True), id=u.get("user_id"), avatar=u.get("avatar_url"))
             for u in r.json() if u.get("role") != "service"]
 
 

@@ -52,6 +52,19 @@ class PublicAvatar(unittest.TestCase):
         again = self.c.get("/u/ada/avatar", headers={"If-None-Match": r.headers["etag"]})
         self.assertEqual(again.status_code, 304)
 
+    def test_head_answers_like_get_without_a_body(self):
+        # Authentik probes an avatar URL with HEAD and takes an error as the host being down.
+        for path in ("/u/ada/avatar", "/u/nobody/avatar"):
+            g, h = self.c.get(path), self.c.head(path)
+            self.assertEqual(h.status_code, 200, path)
+            self.assertEqual(h.content, b"")
+            for k in ("content-type", "cache-control", "etag", "x-content-type-options",
+                      "content-security-policy", "content-length"):
+                self.assertEqual(h.headers.get(k), g.headers.get(k), f"{path} {k}")
+            again = self.c.head(path, headers={"If-None-Match": g.headers["etag"]})
+            self.assertEqual((again.status_code, again.content), (304, b""))
+            self.assertEqual(again.headers["etag"], g.headers["etag"])
+
     def test_known_without_picture_and_unknown_look_alike(self):
         known = self.c.get("/u/bob/avatar")
         unknown = self.c.get("/u/bobby/avatar")

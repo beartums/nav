@@ -179,6 +179,8 @@ function profileDialog() {
     urlRow.appendChild(lab); urlRow.appendChild(url); urlRow.appendChild(copy);
     body.appendChild(urlRow);
 
+    if (p.pushes && p.pushes.length) { body.appendChild(pushRow(p.pushes)); }
+
     var facts = document.createElement('div');
     facts.className = 'prof-facts';
     facts.appendChild(row('Name', p.name));
@@ -224,4 +226,45 @@ function profileDialog() {
 
   connSend('GET', 'api/me/profile').then(function (got) { p = got; draw(); },
     function (e) { body.textContent = 'Could not read your profile: ' + e.message; });
+}
+
+// Where nav last pushed your picture (api/avatars.py): an indicator per app,
+// the words in its hover (press and hold on touch, holdtip.js).
+var PUSH_IND = { updated: ['user', '\u25cf'], cleared: ['user', '\u25cf'], same: ['user', '\u25cf'],
+                 'no-account': ['notyet', '\u25cb'], skipped: ['stale', '\u25d0'], failed: ['missing', '!'] };
+var PUSH_WORD = { updated: 'updated', cleared: 'cleared', same: 'up to date', 'no-account': 'no account',
+                  skipped: 'skipped', failed: 'failed' };
+
+function pushRow(pushes) {
+  var r = document.createElement('div');
+  r.className = 'prof-row prof-pushes';
+  var k = document.createElement('span');
+  k.className = 'prof-k';
+  k.textContent = 'In apps';
+  r.appendChild(k);
+  var v = document.createElement('span');
+  v.className = 'prof-v';
+  pushes.forEach(function (x) {
+    var look = PUSH_IND[x.state] || ['notyet', '?'];
+    var at = x.at ? new Date(x.at) : null;
+    var when = at && !isNaN(at) ? ' ' + at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    var i = document.createElement('span');
+    i.className = 'acc-ind prof-push acc-ind-' + look[0];
+    i.dataset.app = x.app;
+    i.textContent = look[1];
+    i.title = x.label + ': ' + (PUSH_WORD[x.state] || x.state) + (x.state === 'no-account' ? '' : when) +
+      (x.detail && x.state !== 'no-account' ? ' \u2014 ' + x.detail : '');
+    i.setAttribute('role', 'img');
+    i.setAttribute('aria-label', i.title);
+    var lab = document.createElement('span');
+    lab.className = 'prof-push-app';
+    lab.textContent = x.label;
+    lab.setAttribute('aria-hidden', 'true');
+    var w = document.createElement('span');
+    w.className = 'prof-push-w';
+    w.appendChild(i); w.appendChild(lab);
+    v.appendChild(w);
+  });
+  r.appendChild(v);
+  return r;
 }
