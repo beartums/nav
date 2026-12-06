@@ -1678,8 +1678,23 @@ function jellyfinOnlyDialog(done) {
 }
 
 /** A person's name in a list, after their avatar (core.js personAvatar). The
- *  avatar is decoration beside the name: alt is empty, the name says who. */
+ *  avatar is decoration beside the name: alt is empty, the name says who.
+ *  These pages are admins': clicking the avatar opens that person's profile,
+ *  to set or remove their picture (profile.js). */
 function whoName(el, p) {
-  el.appendChild(personAvatar(avatarPath(p.username || p.email || p.name), '', 18));
+  var key = p.username || p.email;
+  var av = personAvatar(avatarPath(key || p.name), '', 18);
+  if (key) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'acc-av-btn';
+    b.title = 'Set ' + (p.name || key) + "'s picture";
+    b.setAttribute('aria-label', b.title);
+    b.appendChild(av);
+    b.addEventListener('click', function (ev) { ev.stopPropagation(); ev.preventDefault(); profileDialog(key); });
+    el.appendChild(b);
+  } else {
+    el.appendChild(av);
+  }
   el.appendChild(document.createTextNode(p.name || ''));
 }

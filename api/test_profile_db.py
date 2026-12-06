@@ -61,6 +61,25 @@ class Avatars(unittest.TestCase):
     def put(self, data, h=ADA):
         return self.c.put("/api/me/avatar", content=data, headers={**h, "Content-Type": "image/png"})
 
+    def test_an_admin_sets_and_clears_someone_elses_picture(self):
+        admin = {**ADA, "x-authentik-groups": "nav-admins"}
+        url = "/api/admin/people/bob/avatar"
+        self.assertEqual(self.c.put(url, content=png(5), headers={**BOB, "Content-Type": "image/png"}).status_code,
+                         403, "not an admin: refused")
+        self.assertEqual(self.c.get("/api/admin/people/nobody/profile", headers=admin).status_code, 404,
+                         "only people Authentik knows")
+        r = self.c.put(url, content=png(5), headers={**admin, "Content-Type": "image/png"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["email"], r.json()["has_avatar"]), ("bob@x", True))
+        self.assertEqual(self.c.get("/u/bob/avatar").content, png(5))
+        self.assertEqual(self.c.get("/api/me/profile", headers=BOB).json()["has_avatar"], True, "it is Bob's")
+        self.assertEqual(len(self.c.get("/api/images", headers=ADA).json()["images"]), 1,
+                         "the upload counts as the admin's")
+        self.assertEqual(self.c.get("/api/admin/people/bob@x/profile", headers=admin).json()["username"], "bob")
+        r = self.c.delete(url, headers=admin)
+        self.assertFalse(r.json()["has_avatar"])
+        self.assertEqual(self.c.get("/u/bob/avatar").headers["content-type"], "image/svg+xml")
+
     def test_profile_set_serve_clear(self):
         p = self.c.get("/api/me/profile", headers={**ADA, "x-forwarded-proto": "https", "host": "nav.example.com"})
         self.assertEqual(p.status_code, 200, p.text)

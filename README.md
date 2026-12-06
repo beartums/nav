@@ -94,6 +94,12 @@ API (signed in): `GET /api/me/profile` → `{email, username, name, avatar_url,
 avatar_path, has_avatar, authentik, pushes}`; `PUT /api/me/avatar` with the raw image
 as the body; `DELETE /api/me/avatar`. The logic is in `api/profiles.py`.
 
+**Admins set anyone's picture:** in Access, click a person's avatar. It opens
+the same dialog for them, through `GET /api/admin/people/<username|email>/profile`
+and `PUT`/`DELETE /api/admin/people/<username|email>/avatar` (admin only; only
+people Authentik knows). The upload counts against the admin's image quota, and
+the picture is pushed to apps exactly as if they had saved it.
+
 ### Pushed into apps that can't fetch it
 
 Some apps take an avatar only as an upload. nav pushes it into them for each

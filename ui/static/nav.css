@@ -1685,3 +1685,8 @@ ul.ugrid.free > li.fgroup > .fg-title > .fg-fold { pointer-events:auto; }
 .prof-v { overflow-wrap:anywhere; }
 .prof-unknown { color:var(--muted); font-style:italic; }
 .prof-note { margin-right:auto; align-self:center; }
+
+/* Access: a person's avatar is a button (an admin sets their picture). */
+.acc-av-btn { padding:0; border:0; background:none; cursor:pointer; border-radius:50%; line-height:0;
+  display:inline-flex; vertical-align:middle; }
+.acc-av-btn:hover .av, .acc-av-btn:focus-visible .av { outline:2px solid var(--accent, currentColor); outline-offset:1px; border-radius:50%; }

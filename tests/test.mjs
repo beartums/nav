@@ -5186,7 +5186,8 @@ test('access: every view filters people and columns, pivots (remembered per view
   await settle(window, () => doc.querySelector('.acc-scroll .acc-table'), 'groups table');
   const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => [...r.firstChild.childNodes].find((n) => n.nodeType === 3).textContent);
   const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => {
-    const c = t.firstChild && t.firstChild.classList && t.firstChild.classList.contains('av') ? t.firstChild.nextSibling : t.firstChild;
+    const lead = t.firstChild && t.firstChild.classList;
+    const c = lead && (lead.contains('av') || lead.contains('acc-av-btn')) ? t.firstChild.nextSibling : t.firstChild;
     return c ? c.textContent : '';
   });
   assert.deepEqual(rows(), ['Bear', 'Liz']);
@@ -5230,7 +5231,8 @@ test('access: headings hide, drag to reorder and resize; Layout shows hidden one
   await settle(window, () => doc.querySelector('.acc-scroll .acc-table'), 'groups table');
   const rows = () => [...doc.querySelectorAll('.acc-scroll tbody tr')].map((r) => [...r.firstChild.childNodes].find((n) => n.nodeType === 3).textContent);
   const heads = () => [...doc.querySelectorAll('.acc-scroll thead th')].map((t) => {
-    const c = t.firstChild && t.firstChild.classList && t.firstChild.classList.contains('av') ? t.firstChild.nextSibling : t.firstChild;
+    const lead = t.firstChild && t.firstChild.classList;
+    const c = lead && (lead.contains('av') || lead.contains('acc-av-btn')) ? t.firstChild.nextSibling : t.firstChild;
     return c ? c.textContent : '';
   });
   const head = (id) => doc.querySelector('.acc-scroll [data-lay="' + id + '"]');
@@ -6401,6 +6403,40 @@ test('profile: Remove is a pressed button until Save', async () => {
   assert.match(dlg.querySelector('.prof-ind').title, /initials/);
 });
 
+test("profile: an admin opens someone's profile from their avatar and sets their picture", async () => {
+  const BOB = { ...PROFILE, email: 'bob@example.com', username: 'bob', name: 'Bob Smith', avatar_path: 'u/bob/avatar',
+                avatar_url: 'https://nav.example.com/u/bob/avatar' };
+  const { window, doc, seen } = await boot(APPS, null,
+    (u) => (u.startsWith('api/admin/people/bob/') ? { ...BOB, has_avatar: true } : null));
+  const td = doc.createElement('td');
+  doc.body.appendChild(td);
+  window.whoName(td, { name: 'Bob Smith', username: 'bob', email: 'bob@example.com' });
+  const b = td.querySelector('button.acc-av-btn');
+  assert.equal(b.title, "Set Bob Smith's picture");
+  assert.equal(b.querySelector('.av img').getAttribute('src'), 'u/bob/avatar');
+  click(b);
+  await settle(window, () => doc.getElementById('profile-url'), 'their profile');
+  const dlg = doc.getElementById('profile-dlg');
+  assert.ok(seen.some((r) => r.url === 'api/admin/people/bob/profile'), "read through the admin's route");
+  assert.equal(dlg.querySelector('.job-dlg-head b').textContent, 'Profile: Bob Smith');
+  assert.equal(dlg.getAttribute('aria-label'), 'Profile: Bob Smith');
+  const blob = new window.Blob(['x'], { type: 'image/jpeg' });
+  window.shrinkImage = () => Promise.resolve(blob);
+  window.URL.createObjectURL = () => 'blob:preview';
+  window.URL.revokeObjectURL = () => {};
+  const file = dlg.querySelector('input[type=file]');
+  Object.defineProperty(file, 'files', { value: [new window.File(['raw'], 'bob.png', { type: 'image/png' })] });
+  file.dispatchEvent(new window.Event('change'));
+  await settle(window, () => dlg.querySelector('.prof-avatar').getAttribute('src') === 'blob:preview', 'preview');
+  assert.match(dlg.querySelector('.prof-ind').title, /^Their picture/);
+  click(doc.getElementById('profile-save'));
+  await settle(window, () => /Saved/.test(dlg.querySelector('.prof-note').textContent), 'saved');
+  const put = seen.find((r) => r.url === 'api/admin/people/bob/avatar');
+  assert.equal(put && put.method, 'PUT');
+  assert.equal(seen.some((r) => r.url === 'api/me/avatar'), false, 'not the admin\'s own');
+  assert.match(b.querySelector('.av img').getAttribute('src'), /^u\/bob\/avatar\?v=\d+$/, 'their row reloads');
+});
+
 // --- people's avatars (core.js personAvatar; api/profiles.py /u/<name>/avatar) -------
 
 test('avatar helper: lazy, round, sized, alt, and a failed picture leaves its box and fallback', async () => {
@@ -6458,7 +6494,8 @@ test('access: App accounts rows start with the person\'s avatar', async () => {
   const srcs = [...doc.querySelectorAll('.acc-who .av img')].map((i) => i.getAttribute('src'));
   assert.deepEqual(srcs, ['u/liz/avatar', 'u/no@x/avatar'], 'by username, else email');
   const who = doc.querySelector('.acc-who');
-  assert.equal(who.firstChild.className, 'av', 'before the name');
+  assert.equal(who.firstChild.className, 'acc-av-btn', 'before the name: a button (an admin sets their picture)');
+  assert.equal(who.firstChild.firstChild.className, 'av');
   assert.match(who.textContent, /^Liz/);
 });
 

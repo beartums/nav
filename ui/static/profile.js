@@ -5,11 +5,18 @@
 // and email are Authentik's and only shown here. The picture is nav's: a new
 // one or Remove is staged, and Save applies it. The avatar URL is the address
 // apps are given; it never changes, whatever the picture is.
+//
+// An admin opens the same dialog for someone else (Access: click their
+// avatar): profileDialog(<their email or username>), through
+// /api/admin/people/<name>/... -- the upload counts as the admin's.
 'use strict';
 
 var AVATAR_SIDE = 512;          // px: an avatar is shown small everywhere
 
-function profileDialog() {
+function profileDialog(whose) {
+  var mine = !whose;
+  var api = mine ? 'api/me/' : 'api/admin/people/' + encodeURIComponent(whose) + '/';
+  var label = mine ? 'My profile' : 'Profile: ' + whose;
   var back = document.createElement('div');
   back.className = 'icondlg-back';
   back.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:60;' +
@@ -18,11 +25,11 @@ function profileDialog() {
   box.className = 'smalldlg prof-dlg';
   box.id = 'profile-dlg';
   box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', 'My profile');
+  box.setAttribute('aria-label', label);
   var head = document.createElement('div');
   head.className = 'job-dlg-head';
   var title = document.createElement('b');
-  title.textContent = 'My profile';
+  title.textContent = label;
   head.appendChild(title);
   box.appendChild(head);
   var body = document.createElement('div');
@@ -85,7 +92,7 @@ function profileDialog() {
     top.className = 'prof-top';
     var img = document.createElement('img');
     img.className = 'prof-avatar';
-    img.alt = 'Your avatar';
+    img.alt = mine ? 'Your avatar' : (p.name || p.email) + "'s avatar";
     img.src = staged && staged.url ? staged.url : p.avatar_path + (shown ? '?v=' + shown : '');
     top.appendChild(img);
 
@@ -95,7 +102,8 @@ function profileDialog() {
     var ind = document.createElement('span');
     ind.className = 'acc-ind prof-ind ' + (has ? 'acc-ind-user' : 'acc-ind-notyet');
     ind.textContent = has ? '●' : '○';
-    ind.title = (has ? 'Your picture' : 'No picture: apps see your initials') + (staged ? ' (not saved yet)' : '');
+    ind.title = (has ? (mine ? 'Your picture' : 'Their picture')
+      : 'No picture: apps see ' + (mine ? 'your' : 'their') + ' initials') + (staged ? ' (not saved yet)' : '');
     ind.setAttribute('role', 'img');
     ind.setAttribute('aria-label', ind.title);
     side.appendChild(ind);
@@ -109,7 +117,7 @@ function profileDialog() {
     change.className = 'job-btn';
     change.id = 'profile-change';
     change.textContent = 'Change picture…';
-    change.title = 'Pick a picture; Save makes it your avatar';
+    change.title = 'Pick a picture; Save makes it ' + (mine ? 'your' : 'their') + ' avatar';
     change.addEventListener('click', function () { file.click(); });
     file.addEventListener('change', function () {
       var f = file.files && file.files[0];
@@ -130,7 +138,7 @@ function profileDialog() {
     remove.setAttribute('aria-pressed', String(staged === 'remove'));
     remove.disabled = !p.has_avatar && !staged;
     remove.title = staged === 'remove' ? 'Removal not saved yet. Click to keep the picture'
-      : 'Go back to initials (the picture stays among your uploads)';
+      : 'Go back to initials (the picture stays among ' + (mine ? 'your' : 'the') + ' uploads)';
     remove.addEventListener('click', function () {
       if (staged && staged.url) { URL.revokeObjectURL(staged.url); }
       staged = staged === 'remove' || !p.has_avatar ? null : 'remove';
@@ -202,8 +210,8 @@ function profileDialog() {
     if (!staged) { return; }
     save.disabled = true;
     say('Saving…');
-    var go = staged === 'remove' ? connSend('DELETE', 'api/me/avatar')
-      : fetch('api/me/avatar', { method: 'PUT', headers: { 'Content-Type': staged.blob.type }, body: staged.blob })
+    var go = staged === 'remove' ? connSend('DELETE', api + 'avatar')
+      : fetch(api + 'avatar', { method: 'PUT', headers: { 'Content-Type': staged.blob.type }, body: staged.blob })
         .then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (b) {
             if (!r.ok) { throw new Error((b && typeof b.detail === 'string' && b.detail) || 'upload failed: ' + r.status); }
@@ -216,7 +224,16 @@ function profileDialog() {
       p = got;
       staged = null;
       shown = Date.now();
-      say(was === 'remove' ? 'Picture removed: apps show your initials' : 'Saved: apps show the new picture within 5 minutes');
+      say(was === 'remove' ? 'Picture removed: apps show ' + (mine ? 'your' : 'their') + ' initials'
+        : 'Saved: apps show the new picture within 5 minutes');
+      // The page's other pictures of this person are cached for 5 minutes:
+      // reload them now, so the list behind the dialog shows the change.
+      var t = Date.now();
+      [p.avatar_path, 'u/' + encodeURIComponent(p.email).replace(/%40/g, '@') + '/avatar'].forEach(function (u) {
+        document.querySelectorAll('img[src^="' + u + '"]').forEach(function (im) {
+          if (!im.classList.contains('prof-avatar')) { im.src = u + '?v=' + t; }
+        });
+      });
       draw();
     }, function (e) {
       say(e.message);
@@ -224,8 +241,14 @@ function profileDialog() {
     });
   });
 
-  connSend('GET', 'api/me/profile').then(function (got) { p = got; draw(); },
-    function (e) { body.textContent = 'Could not read your profile: ' + e.message; });
+  connSend('GET', api + 'profile').then(function (got) {
+    p = got;
+    if (!mine) {
+      title.textContent = 'Profile: ' + (p.name || p.email);
+      box.setAttribute('aria-label', title.textContent);
+    }
+    draw();
+  }, function (e) { body.textContent = 'Could not read ' + (mine ? 'your' : 'their') + ' profile: ' + e.message; });
 }
 
 // Where nav last pushed your picture (api/avatars.py): an indicator per app,
