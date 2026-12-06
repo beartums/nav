@@ -1150,11 +1150,12 @@ async def avatar_sha(conn: Any, email: str) -> str | None:
     return row["avatar_sha"] if row else None
 
 
-async def my_profile(request: Request, who: str) -> dict[str, Any]:
+async def my_profile(request: Request, who: str, me_ak: dict[str, Any] | None = None) -> dict[str, Any]:
     """{email, username, name, avatar_url, avatar_path, has_avatar, authentik}:
     name and username from Authentik (null when it can't be asked or doesn't
-    know this email), the picture from nav."""
-    me_ak = profiles.person(who, await DIRECTORY.get())
+    know this email), the picture from nav. `who` is whose profile: yours, or
+    (an admin's page) anyone's."""
+    me_ak = me_ak or profiles.person(who, await DIRECTORY.get())
     async with pool.connection() as conn:  # type: ignore[union-attr]
         sha = await avatar_sha(conn, who)
     path = profiles.avatar_path(me_ak["username"] if me_ak else None, who)
@@ -1169,32 +1170,75 @@ async def get_my_profile(request: Request, who: str = Depends(whoami)) -> dict[s
     return await my_profile(request, who)
 
 
-@app.put("/api/me/avatar")
-async def set_my_avatar(request: Request, tasks: BackgroundTasks, who: str = Depends(whoami)) -> dict[str, Any]:
-    """The raw image bytes as the body: checked, stored and counted like
-    POST /api/images (it IS one of your uploads), then made your avatar. The
-    picture it replaces stays among your uploads. Then pushed to the apps that
-    can't fetch it (avatars.py), after the answer is sent."""
+async def set_avatar(request: Request, tasks: BackgroundTasks, email: str, uploader: str) -> None:
+    """The request body (raw image bytes) becomes `email`'s avatar: checked,
+    stored and counted like POST /api/images -- as one of the UPLOADER's
+    uploads (an admin setting someone's picture spends the admin's quota).
+    The picture it replaces stays among the uploads. Then pushed to the apps
+    that can't fetch it (avatars.py), after the answer is sent."""
     data = await request.body()
     sha, mime = checked_image(data)
     async with pool.connection() as conn:  # type: ignore[union-attr]
         async with conn.transaction():
-            await store_image(conn, who, data, sha, mime)
+            await store_image(conn, uploader, data, sha, mime)
             await conn.execute(
                 "INSERT INTO user_profiles (email, avatar_sha) VALUES (%s, %s) ON CONFLICT (email) "
-                "DO UPDATE SET avatar_sha = EXCLUDED.avatar_sha, updated_at = now()", (who, sha))
-    tasks.add_task(sync_avatars, [who], public_base(request))
+                "DO UPDATE SET avatar_sha = EXCLUDED.avatar_sha, updated_at = now()", (email, sha))
+    tasks.add_task(sync_avatars, [email], public_base(request))
+
+
+async def clear_avatar(request: Request, tasks: BackgroundTasks, email: str) -> None:
+    """Back to initials. The picture stays among the uploads; apps nav had
+    pushed it to lose it (avatars.py), after the answer is sent."""
+    async with pool.connection() as conn:  # type: ignore[union-attr]
+        await conn.execute("UPDATE user_profiles SET avatar_sha = NULL, updated_at = now() WHERE email = %s", (email,))
+    tasks.add_task(sync_avatars, [email], public_base(request))
+
+
+@app.put("/api/me/avatar")
+async def set_my_avatar(request: Request, tasks: BackgroundTasks, who: str = Depends(whoami)) -> dict[str, Any]:
+    """Your avatar: the raw image bytes as the body (set_avatar)."""
+    await set_avatar(request, tasks, who, who)
     return await my_profile(request, who)
 
 
 @app.delete("/api/me/avatar")
 async def clear_my_avatar(request: Request, tasks: BackgroundTasks, who: str = Depends(whoami)) -> dict[str, Any]:
-    """Back to initials. The picture stays among your uploads; apps nav had
-    pushed it to lose it (avatars.py), after the answer is sent."""
-    async with pool.connection() as conn:  # type: ignore[union-attr]
-        await conn.execute("UPDATE user_profiles SET avatar_sha = NULL, updated_at = now() WHERE email = %s", (who,))
-    tasks.add_task(sync_avatars, [who], public_base(request))
+    await clear_avatar(request, tasks, who)
     return await my_profile(request, who)
+
+
+# An admin sets anyone's picture (Access: click a person's avatar). Only for
+# people Authentik knows -- by email or username -- so a typo can't make a
+# profile for nobody; the profile is keyed by the email Authentik has.
+
+async def someone(name: str) -> dict[str, Any]:
+    found = profiles.resolve(name, await DIRECTORY.get())
+    if not found:
+        raise HTTPException(404, f"Authentik has no active person '{name}'")
+    return found
+
+
+@app.get("/api/admin/people/{name}/profile")
+async def get_their_profile(name: str, request: Request, _: str = Depends(require_admin)) -> dict[str, Any]:
+    found = await someone(name)
+    return await my_profile(request, found["email"], found)
+
+
+@app.put("/api/admin/people/{name}/avatar")
+async def set_their_avatar(name: str, request: Request, tasks: BackgroundTasks,
+                           who: str = Depends(require_admin)) -> dict[str, Any]:
+    found = await someone(name)
+    await set_avatar(request, tasks, found["email"], who)
+    return await my_profile(request, found["email"], found)
+
+
+@app.delete("/api/admin/people/{name}/avatar")
+async def clear_their_avatar(name: str, request: Request, tasks: BackgroundTasks,
+                             _: str = Depends(require_admin)) -> dict[str, Any]:
+    found = await someone(name)
+    await clear_avatar(request, tasks, found["email"])
+    return await my_profile(request, found["email"], found)
 
 
 async def avatar_image(email: str) -> tuple[bytes, str, str] | None:
