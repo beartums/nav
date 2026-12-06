@@ -1683,7 +1683,7 @@ function jellyfinOnlyDialog(done) {
  *  to set or remove their picture (profile.js). */
 function whoName(el, p) {
   var key = p.username || p.email;
-  var av = personAvatar(avatarPath(key || p.name), '', 18);
+  var av = personAvatar(avatarPath(key || p.name), '', 22);
   if (key) {
     var b = document.createElement('button');
     b.type = 'button';
