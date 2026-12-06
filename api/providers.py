@@ -952,7 +952,10 @@ class ChoreboardCalendar(Provider):
                                for p in people if p.get("active", 1)],
                     # Choreboard admins may act as anyone else (choreboard checks it again on every call).
                     "can_act_as": bool(real and real.get("role") == "admin" and as_me is not None),
-                    "acting_as": {"id": me["id"], "name": me.get("name")} if via and me else None})
+                    "acting_as": ({"id": me["id"], "name": me.get("name")}
+                                  | ({"avatar": a} if (a := chorecal.avatar(me, public)) else {})) if via and me else None,
+                    # The admin's own avatar, for the act-as control (you, switching).
+                    "me_avatar": chorecal.avatar(real, public) if real else None})
         return out
 
     @staticmethod

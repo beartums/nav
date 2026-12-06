@@ -2433,6 +2433,28 @@ test('choreboard widget: an admin can act as someone, and every call says so', a
   assert.equal(window.WIDGET_AS['6'], undefined);
 });
 
+test('choreboard act-as: the controls show avatars when there are pictures', async () => {
+  const { window, doc } = await boot();
+  const draw = (extra) => {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    window.renderWidget(el, { type: 'choreboard.calendar', shape: 'calendar', data: { label: 'C', view: 'week', actions: true,
+      events: [], people: [{ id: 2, name: 'Toby', avatar: 'u/toby@x/avatar' }], ...extra } }, { key: 'def7', size: 'XL', span: [12, 8] });
+    return el;
+  };
+  let el = draw({ can_act_as: true, me_avatar: 'u/evan@x/avatar' });
+  const pick = el.querySelector('.cal-as-pick');
+  assert.equal(pick.querySelector('.av img').getAttribute('src'), 'u/evan@x/avatar', 'your face on the picker');
+  assert.ok(pick.querySelector('.cal-as-sw'), 'with the switch mark');
+  assert.equal(pick.title, 'Act as someone else');
+  el = draw({ can_act_as: true, acting_as: { id: 2, name: 'Toby', avatar: 'u/toby@x/avatar' } });
+  const on = el.querySelector('.cal-as-on');
+  assert.equal(on.querySelector('.av img').getAttribute('src'), 'u/toby@x/avatar', 'their face while acting');
+  assert.ok(on.textContent.endsWith(' as Toby ✕'));
+  el = draw({ can_act_as: true });
+  assert.equal(el.querySelector('.cal-as-pick').textContent, '👤', 'no picture: the old icon');
+});
+
 test('choreboard legend: click people to show only theirs, none chosen shows everyone', async () => {
   const { window, doc } = await boot();
   const day = window.calDay(new window.Date());

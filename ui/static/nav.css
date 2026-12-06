@@ -1011,7 +1011,12 @@ ul.wx-days li.wx-d-pick:focus-visible { outline:2px solid var(--accent); outline
 .cal-note-all { font-size:12px; text-align:right; }
 .cal-as { position:relative; }
 .cal-as-on { font-size:11px; padding:1px 6px; border-radius:10px; border:1px solid var(--accent, currentColor);
-  background:transparent; color:var(--fg); white-space:nowrap; cursor:pointer; }
+  background:transparent; color:var(--fg); white-space:nowrap; cursor:pointer;
+  display:inline-flex; align-items:center; gap:3px; }
+/* The act-as control: your avatar with a small switch mark on its corner. */
+.cal-as-pick { position:relative; display:inline-flex; align-items:center; }
+.cal-as-sw { position:absolute; right:-4px; bottom:-3px; font-size:9px; line-height:1; padding:0 1px;
+  border-radius:6px; background:var(--card); color:var(--fg); }
 .cal-settle { display:flex; flex-wrap:wrap; gap:6px; }
 .cal-sheet { width:min(320px, calc(100vw - 16px)); background:var(--card); border:1px solid var(--line); padding:10px 12px;
              display:flex; flex-direction:column; gap:6px; font-size:13px; }
