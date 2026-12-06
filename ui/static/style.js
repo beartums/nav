@@ -65,7 +65,27 @@ function hasTransparency(ctx, w, h) {
   return false;
 }
 
-function shrinkImage(file, longSide) {
+/** The box [x, y, w, h] around the pixels you can clearly see (alpha >= 64:
+ *  a faint glow or shadow doesn't count), or null when there are none or the
+ *  canvas can't be read. */
+function visibleBox(ctx, w, h) {
+  var d;
+  try { d = ctx.getImageData(0, 0, w, h).data; } catch (e) { return null; }
+  var x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] >= 64) {
+        if (x < x0) { x0 = x; } if (x > x1) { x1 = x; }
+        if (y < y0) { y0 = y; } if (y > y1) { y1 = y; }
+      }
+    }
+  }
+  return x1 < 0 ? null : [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+}
+
+/** `opts.square` (avatars): trim see-through margins, then centre what is
+ *  left on a square, so the picture fills the round frame it is shown in. */
+function shrinkImage(file, longSide, opts) {
   var load = window.createImageBitmap ? createImageBitmap(file) : new Promise(function (ok, fail) {
     var img = new Image();
     img.onload = function () { ok(img); };
@@ -73,11 +93,29 @@ function shrinkImage(file, longSide) {
     img.src = URL.createObjectURL(file);
   });
   return load.then(function (img) {
-    var w = img.width, h = img.height, k = Math.min(1, (longSide || IMG_LONG_SIDE) / Math.max(w, h));
+    var want = longSide || IMG_LONG_SIDE;
+    var square = opts && opts.square;
+    // A square avatar is trimmed first, from a larger copy, so what is left
+    // still has `want` pixels of detail.
+    var w = img.width, h = img.height, k = Math.min(1, (square ? 2048 : want) / Math.max(w, h));
     var c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
     var ctx = c.getContext('2d');
     ctx.drawImage(img, 0, 0, c.width, c.height);
+    if (square) {
+      var box = visibleBox(ctx, c.width, c.height) || [0, 0, c.width, c.height];
+      var side = Math.max(box[2], box[3]);
+      var out = Math.min(want, side);
+      var f = out / side;
+      var sq = document.createElement('canvas');
+      sq.width = sq.height = out;
+      var sctx = sq.getContext('2d');
+      sctx.drawImage(c, box[0], box[1], box[2], box[3],
+                     Math.round((side - box[2]) / 2 * f), Math.round((side - box[3]) / 2 * f),
+                     Math.round(box[2] * f), Math.round(box[3] * f));
+      c = sq;
+      ctx = sctx;
+    }
     // JPEG has no transparency (it comes out black), so a picture with any
     // see-through pixel stays a PNG; a solid one becomes a small JPEG.
     var clear = hasTransparency(ctx, c.width, c.height);

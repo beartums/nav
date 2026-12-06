@@ -6449,6 +6449,19 @@ test('shrinking a picture keeps transparency: any see-through pixel means PNG, n
                'unreadable: as before');
 });
 
+test('an avatar is trimmed to what you can see: faint glow and empty margins go', async () => {
+  const { window } = await boot();
+  // 6x4, alpha per pixel: a faint (32) glow round a solid 2x2 block at (2,1).
+  const A = [0, 0, 0, 0, 0, 0,
+             0, 32, 255, 255, 32, 0,
+             0, 32, 255, 200, 32, 0,
+             0, 0, 0, 0, 0, 0];
+  const ctx = { getImageData: () => ({ data: Uint8ClampedArray.from(A.flatMap((a) => [1, 1, 1, a])) }) };
+  assert.deepEqual([...window.visibleBox(ctx, 6, 4)], [2, 1, 2, 2]);
+  const none = { getImageData: () => ({ data: new Uint8ClampedArray(4 * 4) }) };
+  assert.equal(window.visibleBox(none, 2, 2), null, 'nothing visible: keep it all');
+});
+
 test('avatar peek: hovering an avatar shows a big copy; leaving hides it; no picture, no peek', async () => {
   const { window, doc } = await boot();
   const box = window.personAvatar('u/ada/avatar', 'Ada', 22);
