@@ -52,6 +52,40 @@ people in and tells nav who is asking.
   brings them back), reorders them by dragging a heading, and resizes a column
   by dragging its right edge -- remembered per view, in this browser.
 
+## Profiles and avatars
+
+Menu → **My profile** shows who Authentik says you are (name, username, email:
+read-only, change them in Authentik) and your avatar. **Change picture** or
+**Remove**, then Save. The picture is one of your uploads (same checks and
+quota as backgrounds; it can't be withdrawn while it is an avatar).
+
+Every person has one avatar address that never changes:
+
+```
+https://<nav>/u/<username>/avatar      # or /u/<email>/avatar
+```
+
+Give it to anything that asks for an avatar URL (Music Assistant, Authentik's
+avatar setting). It serves the current picture with `Cache-Control: public,
+max-age=300`, so a change shows within five minutes.
+
+- **No sign-in needed.** Apps fetch it without a session, so it is the one
+  route that ignores `NAV_REQUIRE_IDENTITY`; the proxy must let `/u/` through
+  unauthenticated (with Pomerium: a second Ingress for path `/u/` with
+  `allow_public_unauthenticated_access`). Everything else stays gated.
+- **It never says who exists.** Anyone without a picture, and any name nobody
+  has, gets a 200 with initials drawn from the name in the URL, in a colour
+  derived from it. `?s=<px>` sizes the initials (16–1024); pictures are served
+  as uploaded.
+- **Usernames** resolve against Authentik's active users, read at most every
+  five minutes (one list for all lookups, so made-up names cost Authentik
+  nothing). A new user's address works within five minutes; a deactivated
+  user's falls back to initials.
+
+API (signed in): `GET /api/me/profile` → `{email, username, name, avatar_url,
+avatar_path, has_avatar, authentik}`; `PUT /api/me/avatar` with the raw image
+as the body; `DELETE /api/me/avatar`. The logic is in `api/profiles.py`.
+
 ## Links to a place
 
 The address bar says where you are, so a refresh stays put and a link opens the

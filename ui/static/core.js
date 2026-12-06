@@ -167,6 +167,16 @@ function buildMenu() {
 
   dashboardMenu(menuList);
 
+  // Everyone has a profile (profile.js): the avatar apps are given, and who Authentik says you are.
+  var pli = document.createElement('li');
+  var pb = document.createElement('button');
+  pb.type = 'button';
+  pb.id = 'menu-profile';
+  pb.textContent = 'My profile\u2026';
+  pb.addEventListener('click', function () { closeMenu(); profileDialog(); });
+  pli.appendChild(pb);
+  menuList.appendChild(pli);
+
   // Only when the server offers it (NAV_MUSIC_LIBRARIES); music.js draws the dialog.
   if (MUSIC_ON) {
     var mli = document.createElement('li');

@@ -425,3 +425,16 @@ CREATE TABLE IF NOT EXISTS event_log (
 -- "Save to a template" can then put the changes back into it, or leave the
 -- template on the original. NULL: made from scratch, or before this column.
 ALTER TABLE widget_defs ADD COLUMN IF NOT EXISTS forked_from INTEGER REFERENCES widget_defs(id) ON DELETE SET NULL;
+
+-- Each person's profile (profiles.py), keyed by the email Pomerium names them
+-- by. Authentik keeps name, username and email; this keeps only what it has
+-- no place for. avatar_sha is one of `images`: it counts as in use, so the
+-- upload can't be withdrawn while it is someone's avatar (app.image_uses).
+-- Further fields are further columns. Not the `profiles` table at the top:
+-- that one is the old per-device tile layout, which nothing reads any more.
+CREATE TABLE IF NOT EXISTS user_profiles (
+    email      TEXT        PRIMARY KEY,
+    avatar_sha TEXT        REFERENCES images(sha) ON DELETE SET NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_profiles_avatar ON user_profiles (avatar_sha);
