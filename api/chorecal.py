@@ -35,7 +35,7 @@ def candidates(entries: list[dict[str, Any]], key: str, people: list[dict[str, A
     chore = {c["id"]: c for c in chores if isinstance(c.get("id"), int)}
     out = []
     for e in entries:
-        if (e.get("id") == key or e.get("person_id") == me.get("person_id") or e.get("rule_id") is None
+        if (e.get("id") == key or e.get("person_id") in (me.get("person_id"), None) or e.get("rule_id") is None
                 or e.get("skipped") or e.get("outcome") or e.get("pending_swap") or e.get("date", "") < today):
             continue
         c = chore.get(e.get("chore_id"), {})
@@ -108,13 +108,19 @@ def events(entries: list[dict[str, Any]], people: list[dict[str, Any]], chores: 
     series = {pid: i % SERIES + 1 for i, pid in enumerate(pids)}
     letter = initials(people)
     name = {p["id"]: p.get("name") or "?" for p in people if isinstance(p.get("id"), int)}
+    name[None] = "Anyone"
+    letter[None] = "∗"
     chore = {c["id"]: c for c in chores if isinstance(c.get("id"), int)}
     out, seen = [], set()
     for e in entries:
         if not isinstance(e, dict) or not e.get("date"):
             continue
         pid = e.get("person_id")
-        if mine is not None and pid != mine:
+        # An "Anyone" chore (no person): shown as whoever did it once done.
+        anyone = pid is None
+        if anyone:
+            pid = (e.get("outcome") or {}).get("assignee_id")
+        if mine is not None and pid != mine and not (anyone and pid is None):
             continue
         if e.get("skipped") and not include_skipped:
             continue

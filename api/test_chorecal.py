@@ -43,6 +43,15 @@ class ChoreCal(unittest.TestCase):
         skipped = chorecal.events(es, PEOPLE, CHORES)[0][1]
         self.assertTrue(skipped["struck"] and skipped["sub"].endswith("skipped"))
 
+    def test_anyone_shows_anyone_then_the_doer(self):
+        es = [entry("2026-10-19", None), entry("2026-10-20", None, outcome={"status": "done", "assignee_id": 2})]
+        open_, done = chorecal.events(es, PEOPLE, CHORES)[0]
+        self.assertEqual((open_["who"], open_["initial"]), ("Anyone", "∗"))
+        self.assertEqual((done["who"], done["initial"], done["series"]), ("Toby", "T", 2))
+        self.assertEqual([e["date"] for e in chorecal.events(es, PEOPLE, CHORES, mine=3)[0]], ["2026-10-19"])
+        self.assertEqual(chorecal.candidates([entry("2026-10-21", 2), entry("2026-10-22", None)],
+                                             "7:2026-10-21:rule:2", PEOPLE, CHORES, "2026-10-01"), [])
+
     def test_window(self):
         self.assertEqual(chorecal.window(dt.date(2026, 10, 14)), ("2026-09-09", "2026-12-23"))
 
