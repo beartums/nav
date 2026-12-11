@@ -1,8 +1,8 @@
 # Pinned, because an unpinned rebuild of a dashboard is a supply-chain change
 # nobody reviewed. Bump deliberately.
-fastapi==0.165.2
+fastapi==0.167.0
 uvicorn[standard]==0.56.0
 httpx==0.29.0
-psycopg[binary]==3.3.9
-psycopg-pool==3.3.3
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
 cryptography==51.0.1
