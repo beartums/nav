@@ -2157,7 +2157,7 @@ function weekLine(ctx, code) {
       if (it.marks.length) { cell.appendChild(weekMarkEl(it.marks[0].m, 13)); }
       var n = it.rows.reduce(function (a, x) { return a + x.evs.length; }, 0);
       if (n) { cell.appendChild(div('wk-count', String(n))); }
-      if (all.length || it.wx) { weekPeek(ctx, cell, day, it); }
+      if (all.length || it.wx || weekCanAdd(ctx, day)) { weekPeek(ctx, cell, day, it); }
       days.appendChild(cell);
     }
     row.appendChild(days);
@@ -2452,8 +2452,10 @@ function weekPeek(ctx, cell, day, it) {
       }
       pop.appendChild(calChip(x.e, day, true));
     });
+    var adding = day >= ctx.today;      // no adding to days gone by
     it.rows.forEach(function (x) {
-      if (!x.evs.length) { return; }
+      var canAdd = adding && x.r.can_add && x.r.def != null;
+      if (!x.evs.length && !canAdd) { return; }
       var hdr = div('wk-pop-h', x.r.label);
       if (x.r.day_url) {
         // The day in the app itself (choreboard's calendar).
@@ -2465,9 +2467,119 @@ function weekPeek(ctx, cell, day, it) {
       }
       pop.appendChild(hdr);
       x.evs.forEach(function (e) { pop.appendChild(e.initial ? calPersonChip(e, 4, true) : calChip(e, day, true)); });
+      if (canAdd) { pop.appendChild(weekAddButton(ctx, x.r, day)); }
     });
-    if (!wx && !weekAll(it).length) { pop.appendChild(div('w-sub', 'Nothing on.')); }
+    if (!wx && !weekAll(it).length && !weekCanAdd(ctx, day)) { pop.appendChild(div('w-sub', 'Nothing on.')); }
   });
+}
+
+/** Whether the viewer may add a chore to `day` in any of the week's rows. */
+function weekCanAdd(ctx, day) {
+  return day >= ctx.today && ctx.rows.some(function (x) { return x.r.can_add && x.r.def != null; });
+}
+
+/** "+ Add a chore" under a choreboard row in a day's pop-up (admins: the
+ *  app decides, and checks again). Opens its form in place and pins the day. */
+function weekAddButton(ctx, r, day) {
+  var b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'wk-add';
+  b.textContent = '+ Add a chore';
+  b.title = 'Add a chore to ' + calName(day, ctx.today, true);
+  var weekDef = CAL_RENDER && CAL_RENDER.defId;
+  b.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    calDayPin();
+    var f = weekAddForm(r, day, weekDef);
+    b.parentNode.replaceChild(f, b);
+    var first = f.querySelector('select, input');
+    if (first && first.focus) { first.focus(); }
+  });
+  return b;
+}
+
+function weekAddForm(r, day, weekDef) {
+  var f = document.createElement('form');
+  f.className = 'cal-sheet-form wk-add-form';
+  f.addEventListener('click', function (ev) { ev.stopPropagation(); });
+  function field(label, input) {
+    var l = document.createElement('label');
+    l.appendChild(document.createTextNode(label));
+    l.appendChild(input);
+    f.appendChild(l);
+    return input;
+  }
+  function option(sel, value, text) {
+    var op = document.createElement('option');
+    op.value = value; op.textContent = text;
+    sel.appendChild(op);
+  }
+  var chore = document.createElement('select');
+  (r.chores || []).slice().sort(function (a, b) { return a.title.localeCompare(b.title); }).forEach(function (c) {
+    option(chore, c.id, (c.icon ? c.icon + ' ' : '') + c.title);
+  });
+  option(chore, 'new', 'New chore…');
+  field('Chore', chore);
+  var title = document.createElement('input');
+  title.type = 'text';
+  title.placeholder = 'e.g. Take the bins out';
+  var titleL = field('New chore', title);
+  var icon = document.createElement('input');
+  icon.type = 'text';
+  icon.maxLength = 4;
+  icon.placeholder = '🗑';
+  icon.className = 'wk-add-icon';
+  var iconL = field('Icon (optional)', icon);
+  function showNew() {
+    var on = chore.value === 'new';
+    titleL.parentNode.hidden = !on;
+    iconL.parentNode.hidden = !on;
+  }
+  chore.addEventListener('change', function () { showNew(); if (chore.value === 'new') { title.focus(); } });
+  showNew();
+  var who = document.createElement('select');
+  option(who, '', 'Anyone');
+  (r.people || []).forEach(function (p) { option(who, p.id, p.name); });
+  field('Who', who);
+  var repeat = document.createElement('select');
+  option(repeat, 'once', 'Just this day');
+  option(repeat, 'weekly', 'Every ' + calParse(day).toLocaleDateString(undefined, { weekday: 'long' }));
+  field('When', repeat);
+  var err = div('cal-err');
+  err.setAttribute('role', 'alert');
+  var go = document.createElement('button');
+  go.type = 'submit';
+  go.className = 'primary';
+  go.textContent = 'Add';
+  f.appendChild(go);
+  f.appendChild(err);
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    err.textContent = '';
+    var p = { date: day, repeat: repeat.value, person_id: who.value ? Number(who.value) : null };
+    if (chore.value === 'new') {
+      if (!title.value.trim()) { title.focus(); return; }
+      p.title = title.value.trim();
+      p.icon = icon.value.trim();
+    } else {
+      p.chore_id = Number(chore.value);
+    }
+    f.classList.add('busy');
+    go.disabled = true;
+    calAct(String(r.def), 'add', p, r.acting_as ? r.acting_as.id : null).then(function () {
+      // As after a chore's action: the day comes back, pinned, with the new chore.
+      var open = CAL_DAY;
+      calDayClose();
+      if (open && open.def != null) { CAL_REOPEN = { def: open.def, day: day, until: Date.now() + 15000 }; }
+      calRefresh(String(r.def));
+      if (weekDef) { calRefresh(weekDef); }
+    }, function (x) {
+      f.classList.remove('busy');
+      go.disabled = false;
+      err.textContent = x.message;
+    });
+  });
+  return f;
 }
 
 WIDGET_RENDERERS.week = renderWeek;

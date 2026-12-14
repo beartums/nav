@@ -2788,6 +2788,61 @@ test('combined week: a chore in the day pop-up acts inside it, and the pop-up co
   assert.equal(doc.querySelector('.cal-day-pop'), null);
 });
 
+test('combined week: an admin adds a chore from a day, existing or new; others see no add', async () => {
+  const { window, doc } = await boot();
+  const today = window.calDay(new window.Date());
+  const calls = [];
+  window.fetch = async (url, opts) => {
+    calls.push([String(url), opts && opts.body ? JSON.parse(opts.body) : null]);
+    return new Response('{"ok":true,"result":{}}', { status: 200 });
+  };
+  const el = doc.createElement('div');
+  doc.body.appendChild(el);
+  const draw = (row) => window.renderWidget(el, { type: 'combined.week', shape: 'week', data: { label: 'W', week_start: 0,
+    rows: [{ label: 'Chores', def: 9, actions: true, people: [{ id: 2, name: 'Toby' }], events: [], ...row }] } },
+    { key: 'def12', size: 'L', span: [8, 4] });
+  draw({});
+  el.querySelector('.wk-card.cal-today .wk-card-h').click();
+  assert.equal(doc.querySelector('.cal-day-pop .wk-add'), null, 'not an admin: no add');
+  doc.body.click();
+  el.innerHTML = '';
+  draw({ can_add: true, chores: [{ id: 3, title: 'Dishes', icon: '🍽' }] });
+  el.querySelector('.wk-card.cal-today .wk-card-h').click();
+  const pop = doc.querySelector('.cal-day-pop');
+  assert.ok(![...pop.querySelectorAll('.w-sub')].some((x) => x.textContent === 'Nothing on.'), 'not "nothing on" when you can add');
+  pop.querySelector('.wk-add').click();
+  const form = pop.querySelector('.wk-add-form');
+  assert.ok(form, 'the form opens in the pop-up');
+  const [chore, title] = [form.querySelector('select'), form.querySelector('input[type=text]')];
+  assert.ok(title.parentNode.hidden, 'a new chore\'s name only when asked for');
+  const sels = form.querySelectorAll('select');
+  sels[1].value = '2';
+  sels[2].value = 'weekly';
+  form.dispatchEvent(new window.Event('submit', { cancelable: true }));
+  await new Promise((r) => setTimeout(r, 0));
+  let [url, body] = calls.find(([u]) => u.endsWith('/action'));
+  assert.equal(url, 'api/widgets/9/action');
+  assert.deepEqual(body.params, { date: today, repeat: 'weekly', person_id: 2, chore_id: 3 });
+  assert.equal(body.action, 'add');
+  // A new chore, for anyone, that day only.
+  calls.length = 0;
+  doc.body.click();
+  el.innerHTML = '';
+  draw({ can_add: true, chores: [] });
+  el.querySelector('.wk-card.cal-today .wk-card-h').click();
+  doc.querySelector('.cal-day-pop .wk-add').click();
+  const f2 = doc.querySelector('.wk-add-form');
+  assert.equal(f2.querySelector('select').value, 'new', 'no chores yet: a new one');
+  const [t2, i2] = f2.querySelectorAll('input[type=text]');
+  f2.dispatchEvent(new window.Event('submit', { cancelable: true }));
+  assert.equal(calls.length, 0, 'not without a name');
+  t2.value = 'Bins'; i2.value = '🗑';
+  f2.dispatchEvent(new window.Event('submit', { cancelable: true }));
+  await new Promise((r) => setTimeout(r, 0));
+  [url, body] = calls.find(([u]) => u.endsWith('/action'));
+  assert.deepEqual(body.params, { date: today, repeat: 'once', person_id: null, title: 'Bins', icon: '🗑' });
+});
+
 test('combined week: a hover pop-up opens beside its day and waits for the pointer to cross to it', async () => {
   const { window, doc } = await boot();
   const today = window.calDay(new window.Date());

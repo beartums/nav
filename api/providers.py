@@ -863,7 +863,7 @@ class ChoreboardCalendar(Provider):
     ttl = 120
     acts_as = True        # choreboard admins: "as Toby", recorded as done by the admin as Toby
     actions = (*CB_OUTCOMES, "undo", "skip", "give", "swap", "propose_swap", "approve_swap", "decline_swap",
-               "cancel_swap", "candidates", "undo_swap", "request_undo", "propose_give")
+               "cancel_swap", "candidates", "undo_swap", "request_undo", "propose_give", "add")
     config_schema = {
         "label": {"type": "string", "label": "Headline", "default": "Chores"},
         "view": {"type": "enum", "label": "Opens on", "default": "week", "choices": ["week", "month", "agenda"]},
@@ -956,6 +956,12 @@ class ChoreboardCalendar(Provider):
                                   | ({"avatar": a} if (a := chorecal.avatar(me, public)) else {})) if via and me else None,
                     # The admin's own avatar, for the act-as control (you, switching).
                     "me_avatar": chorecal.avatar(real, public) if real else None})
+        # Adding a chore to a day: choreboard lets only admins write chores and
+        # rules, and checks it again on the call. `me` is whoever this is fetched as.
+        if as_me and me and me.get("role") == "admin":
+            out["can_add"] = True
+            out["chores"] = [{"id": c["id"], "title": c.get("title") or "", "icon": c.get("icon") or ""}
+                             for c in chores_ if c.get("active", 1)]
         return out
 
     @staticmethod
@@ -966,6 +972,33 @@ class ChoreboardCalendar(Provider):
         if p is None or not p.get("email"):
             raise ActionError(404, "no such person in Choreboard (or they have no sign-in)")
         return str(p["email"])
+
+    @staticmethod
+    async def _add(cb: Any, params: dict[str, Any]) -> dict[str, Any]:
+        """A chore on a day: an existing one (`chore_id`) or a new one (`title`,
+        `icon`), for `person_id` (none: anyone's), that day only or every week
+        on its weekday from then (`repeat`: "once" | "weekly")."""
+        try:
+            day = dt.date.fromisoformat(str(params.get("date") or ""))
+        except ValueError:
+            raise ActionError(400, "which day?") from None
+        repeat = params.get("repeat") or "once"
+        if repeat not in ("once", "weekly"):
+            raise ActionError(400, f"unknown repeat {repeat}")
+        person = int(params.get("person_id") or 0) or None
+        chore_id = int(params.get("chore_id") or 0)
+        if not chore_id:
+            title = str(params.get("title") or "").strip()
+            if not title:
+                raise ActionError(400, "pick a chore or name a new one")
+            made = await cb("POST", "/api/chores", {"title": title, "icon": str(params.get("icon") or "").strip()})
+            chore_id = int(made["id"])
+        rule: dict[str, Any] = {"chore_id": chore_id, "person_id": person}
+        if repeat == "once":
+            rule["on"] = day.isoformat()
+        else:
+            rule.update(weekdays=[day.isoweekday()], start=day.isoformat())
+        return {"chore_id": chore_id, "rule": await cb("POST", "/api/rules", rule)}
 
     async def act(self, config: dict[str, Any], who: str, action: str, params: dict[str, Any],
                   as_: int | None = None) -> dict[str, Any]:
@@ -1018,6 +1051,8 @@ class ChoreboardCalendar(Provider):
                 return await cb("POST", "/api/swap-requests/undo", {"key": key, "reason": note})
             if action == "cancel_swap":
                 return await cb("POST", f"/api/swap-requests/{int(params['request'])}/cancel")
+            if action == "add":
+                return await self._add(cb, params)
             if action == "candidates":
                 today = dt.date.today()
                 start = today.isoformat()

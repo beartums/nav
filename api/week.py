@@ -71,4 +71,5 @@ def actions_of(payload: dict[str, Any] | None) -> dict[str, Any]:
         return {}
     return {"actions": True, "people": data.get("people") or [],
             "can_act_as": bool(data.get("can_act_as")), "acting_as": data.get("acting_as") or None,
-            "me_avatar": data.get("me_avatar") or None}
+            "me_avatar": data.get("me_avatar") or None,
+            **({"can_add": True, "chores": data.get("chores") or []} if data.get("can_add") else {})}
