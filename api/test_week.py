@@ -44,6 +44,12 @@ class Actions(unittest.TestCase):
         got = week.actions_of(p)
         self.assertEqual((got["can_act_as"], got["acting_as"]), (True, {"id": 2, "name": "Toby"}))
 
+    def test_passes_adding_for_admins_only(self):
+        chores = [{"id": 3, "title": "Dishes", "icon": ""}]
+        got = week.actions_of({"data": {"actions": True, "can_add": True, "chores": chores}})
+        self.assertEqual((got["can_add"], got["chores"]), (True, chores))
+        self.assertNotIn("can_add", week.actions_of({"data": {"actions": True}}))
+
     def test_without_actions_nothing(self):
         self.assertEqual(week.actions_of({"data": {"actions": False, "people": [{"id": 1}]}}), {})
         self.assertEqual(week.actions_of(None), {})

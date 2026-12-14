@@ -265,6 +265,7 @@ Events are `calendar` events. Hover, focus or tap a day for everything on it.
 | `actions` | boolean -- chips are interactive |
 | `unread` / `inbox_url` | a 🔔 count in the header, linking to the app's inbox |
 | `people` | `[{id, name}]` for "who did it" / "give to" pickers |
+| `can_add` / `chores` | the viewer may add a chore to a day (choreboard: admins), and the chores `[{id, title, icon}]` to pick from. The week shows **+ Add a chore** in each day's pop-up from today on; action `add` with `{date, chore_id | title + icon, person_id (none: anyone), repeat: "once" \| "weekly"}` makes the rule (and the chore, if new) |
 
 | Event field | |
 |---|---|
